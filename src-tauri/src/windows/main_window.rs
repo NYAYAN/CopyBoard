@@ -127,6 +127,16 @@ fn wire_focus_events(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
 
 /// Pencereyi imlecin bulunduğu monitörün sağ alt köşesinde gösterir.
 pub fn show(app: &tauri::AppHandle) {
+    // Sayfalardan gelen çağrılar (bildirimin kartı, widget'ın liste düğmesi) worker
+    // thread'inde koşuyor. AppKit yalnız ana thread'de çalıştığı için aşağıdaki etkinleştirme
+    // orada ATLANIYOR; pencere açılıyor ama öndeki uygulama klavyeyi bırakmıyordu.
+    #[cfg(target_os = "macos")]
+    if objc2_foundation::MainThreadMarker::new().is_none() {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || show(&handle));
+        return;
+    }
+
     let Some(window) = app.get_webview_window(LABEL) else {
         log::warn!("ana pencere yok — show() atlandı");
         return;

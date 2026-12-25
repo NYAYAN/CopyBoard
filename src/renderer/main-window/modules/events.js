@@ -220,6 +220,7 @@ export function setupEventListeners() {
     elements.themeSelect.addEventListener('change', (e) => window.api.setTheme(e.target.value));
     elements.languageSelect.addEventListener('change', (e) => window.api.setLanguage(e.target.value));
     elements.autostartCheck.addEventListener('change', (e) => window.api.setAutoStart(e.target.checked));
+    elements.taskbarCheck.addEventListener('change', (e) => window.api.setShowTaskbarIcon(e.target.checked));
     elements.incognitoCheck.addEventListener('change', (e) => window.api.setClipboardPaused(e.target.checked));
     elements.videoQualitySelect.addEventListener('change', (e) => window.api.setVideoQuality(e.target.value));
     if (elements.micDeviceSelect) {

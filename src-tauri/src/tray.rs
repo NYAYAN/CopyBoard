@@ -46,7 +46,7 @@ fn accel_for(app: &tauri::AppHandle, key: ShortcutKey) -> Option<String> {
 
 /// Somut `AppHandle` (jenerik `R` değil): uygulama masaüstü-only ve tek bir runtime
 /// kullanıyor. Jenerik imza, `AppState`'e erişmek için tip dönüşümü gerektiriyordu.
-fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+pub(crate) fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let store = &state.store;
 
@@ -82,18 +82,42 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .build()
 }
 
-fn handle_menu(app: &tauri::AppHandle, id: &str) {
+/// Tepsi menüsünden ve (Windows) görev çubuğu düğmesinin menüsünden gelen seçim.
+pub(crate) fn handle_menu(app: &tauri::AppHandle, id: &str) {
     match id {
         id::SHOW => crate::windows::main_window::show(app),
         id::QUIT => app.exit(0),
-        id::QUICK_PASTE => crate::windows::quickpaste::toggle(app),
-        id::CAPTURE_DRAW => crate::capture::start(app, "draw"),
-        id::CAPTURE_OCR => crate::capture::start(app, "ocr"),
-        id::CAPTURE_COLOR => crate::capture::start(app, "color"),
-        id::CAPTURE_SCROLL => crate::capture::start(app, "scroll"),
-        id::CAPTURE_VIDEO => crate::capture::start(app, "video"),
+        id::QUICK_PASTE => {
+            // Menüyü açarken öne biz geçtik; seçici öğeyi ÖNDEKİ pencereye yapıştırıyor.
+            #[cfg(target_os = "windows")]
+            crate::platform::windows::foreground::give_to_user();
+            crate::windows::quickpaste::toggle(app)
+        }
+        id::CAPTURE_DRAW => capture_after_menu(app, "draw"),
+        id::CAPTURE_OCR => capture_after_menu(app, "ocr"),
+        id::CAPTURE_COLOR => capture_after_menu(app, "color"),
+        id::CAPTURE_SCROLL => capture_after_menu(app, "scroll"),
+        id::CAPTURE_VIDEO => capture_after_menu(app, "video"),
         other => log::warn!("bilinmeyen tepsi menü öğesi: {other}"),
     }
+}
+
+/// Windows seçilen menü öğesini soldurarak siliyor; kare hemen alınırsa menünün hayaleti
+/// görüntüye giriyor.
+#[cfg(target_os = "windows")]
+const MENU_FADE: std::time::Duration = std::time::Duration::from_millis(250);
+
+fn capture_after_menu(app: &tauri::AppHandle, mode: &'static str) {
+    #[cfg(target_os = "windows")]
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(MENU_FADE);
+            crate::capture::start(&app, mode);
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    crate::capture::start(app, mode);
 }
 
 pub fn init(app: &tauri::AppHandle) -> tauri::Result<()> {

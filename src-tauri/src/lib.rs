@@ -116,6 +116,7 @@ pub fn run() {
             commands::core::get_history,
             commands::core::get_settings,
             commands::core::set_autostart,
+            commands::core::set_show_taskbar_icon,
             commands::core::set_clipboard_paused,
             commands::core::close_window,
             commands::core::close_current_window,
@@ -206,6 +207,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            #[cfg(target_os = "windows")]
+            platform::windows::taskbar::set_identity(&handle.config().identifier);
+
             // ── Veri dizini ve göç ───────────────────────────────────────────
             let data_dir = handle
                 .path()
@@ -240,6 +244,13 @@ pub fn run() {
 
             main_window::create(&handle)?;
             tray::init(&handle)?;
+            #[cfg(target_os = "windows")]
+            {
+                platform::windows::foreground::watch();
+                if handle.state::<AppState>().settings().show_taskbar_icon() {
+                    platform::windows::taskbar::set_visible(&handle, true);
+                }
+            }
             shortcuts::register_all(&handle);
             sync_autostart(&handle);
 

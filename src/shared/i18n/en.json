@@ -395,5 +395,8 @@
   "Paketin imzası doğrulanamadı; güvenliğiniz için kurulmadı.": "The package signature couldn't be verified, so it wasn't installed.",
   "Bağlantı zaman aşımına uğradı.": "The connection timed out.",
   "Sunucuya bağlanılamadı. İnternet bağlantınızı denetleyin.": "Couldn't reach the server. Check your internet connection.",
-  "Güncelleme dosyası bulunamadı.": "The update file wasn't found."
+  "Güncelleme dosyası bulunamadı.": "The update file wasn't found.",
+  "Görev çubuğunda göster": "Show on the taskbar",
+  "Simgesine tıklayınca işlem menüsü açılır": "Clicking its icon opens the actions menu",
+  "Görev çubuğu simgesi kaldırıldı. Ayarlar → Genel bölümünden geri açabilirsiniz.": "The taskbar icon was removed. You can turn it back on in Settings → General."
 }

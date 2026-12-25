@@ -43,7 +43,17 @@ pub fn get_settings(app: tauri::AppHandle, state: tauri::State<'_, AppState>) ->
         "widgetColor": s.widget_color(),
         "widgetOpacity": s.widget_opacity(),
         "widgetScale": s.widget_scale(),
+        // Yalnız Windows'ta var; `null` gören ayarlar ekranı satırı hiç göstermiyor.
+        "showTaskbarIcon": cfg!(target_os = "windows").then(|| s.show_taskbar_icon()),
     })
+}
+
+/// Görev çubuğu düğmesini açar/kapatır.
+#[tauri::command]
+pub async fn set_show_taskbar_icon(app: tauri::AppHandle, value: bool) {
+    app.state::<AppState>().settings().set_show_taskbar_icon(value);
+    #[cfg(target_os = "windows")]
+    crate::platform::windows::taskbar::set_visible(&app, value);
 }
 
 #[tauri::command]

@@ -98,6 +98,8 @@ impl<'a> Settings<'a> {
     // ana giriş noktası o, kapalı başlaması kullanıcıyı ayarlara gönderiyordu.
     // Var olan kurulumlar etkilenmiyor — depoda `showWidget` yazılıysa o kazanıyor.
     setting!(show_widget, set_show_widget, "showWidget", bool, true);
+    // Görev çubuğu düğmesi (yalnız Windows; bkz. `platform::windows::taskbar`).
+    setting!(show_taskbar_icon, set_show_taskbar_icon, "showTaskbarIcon", bool, true);
     setting!(widget_transparent, set_widget_transparent, "widgetTransparent", bool, false);
     setting!(widget_color, set_widget_color, "widgetColor", String, "#8957e5".into());
     setting!(widget_opacity, set_widget_opacity, "widgetOpacity", i64, 100);
@@ -213,6 +215,7 @@ mod tests {
         assert!(set.auto_start());
         assert_eq!(set.video_quality(), "high");
         assert!(set.show_widget(), "yüzen widget yeni kurulumda açık olmalı");
+        assert!(set.show_taskbar_icon(), "görev çubuğu simgesi yeni kurulumda açık olmalı");
         assert_eq!(set.widget_color(), "#8957e5");
         assert_eq!(set.widget_scale(), 100);
     }

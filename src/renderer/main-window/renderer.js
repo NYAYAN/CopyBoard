@@ -52,6 +52,10 @@ async function fillMicDevices(selected) {
     elements.themeSelect.value = (window.api.theme && window.api.theme.mode) || 'dark';
     elements.languageSelect.value = (window.api.i18n && window.api.i18n.lang) || 'tr';
     elements.autostartCheck.checked = settings.autoStart;
+    // Windows'a özgü; macOS ve Electron bu ayarı bildirmiyor. Gizlemek yetmezdi: ayar
+    // araması her satırın `hidden`ını kendisi yazıyor.
+    if (settings.showTaskbarIcon == null) elements.taskbarRow.remove();
+    else elements.taskbarCheck.checked = settings.showTaskbarIcon;
     elements.incognitoCheck.checked = settings.clipboardPaused || false;
     elements.widgetCheck.checked = settings.showWidget;
     elements.widgetTransparentCheck.checked = settings.widgetTransparent;
@@ -117,6 +121,11 @@ if (window.api.onUpdateVideos) {
     window.api.onUpdateVideos((list) => {
         import('./modules/videos.js').then((m) => m.setVideos(list));
     });
+}
+
+// Düğme görev çubuğundan da kapatılabiliyor (sağ tık → Pencereyi kapat); anahtar ona uysun.
+if (window.api.onTaskbarIconRemoved) {
+    window.api.onTaskbarIconRemoved(() => { elements.taskbarCheck.checked = false; });
 }
 
 window.api.onResetView(() => {

@@ -44,6 +44,8 @@ export const elements = {
     videosFolderBtn: $('videos-folder-btn'),
     videosPlayBtn: $('videos-play-btn'),
     autostartCheck: $('autostart-check'),
+    taskbarRow: $('taskbar-row'),
+    taskbarCheck: $('taskbar-check'),
     updateBtn: $('update-btn'),
     aboutVersion: $('about-version'),
     clearBtn: $('clear-history-btn'),

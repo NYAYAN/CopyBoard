@@ -4,9 +4,11 @@
 #![allow(dead_code)]
 
 pub mod clipboard_formats;
+pub mod foreground;
 pub mod paste;
 pub mod scroll;
 pub mod power;
+pub mod taskbar;
 pub mod theme;
 
 use windows::core::BOOL;

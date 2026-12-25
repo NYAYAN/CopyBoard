@@ -193,6 +193,8 @@
         onUpdateHistory: (cb) => ready(on('update-history', cb)),
 
         setAutoStart: (val) => send('set_autostart', { value: !!val }),
+        setShowTaskbarIcon: (val) => send('set_show_taskbar_icon', { value: !!val }),
+        onTaskbarIconRemoved: (cb) => on('taskbar-icon-removed', cb),
         setClipboardPaused: (val) => send('set_clipboard_paused', { value: !!val }),
 
         // ── Pencere kontrolü ────────────────────────────────────────────────

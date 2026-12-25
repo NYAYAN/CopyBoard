@@ -75,6 +75,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Registry",
     # Monitör → HMONITOR (capture/recorder_win.rs, scroll_stream_win.rs)
     "Win32_Graphics_Gdi",
+    # Pencere animasyonunu kapatmak ve birleştirmeyi beklemek (platform/windows/mod.rs)
+    "Win32_Graphics_Dwm",
     # Video+ses mp4 yazımı: Media Foundation Sink Writer (capture/mf_writer.rs)
     "Win32_Media_MediaFoundation",
     # Mikrofon ve sistem sesi (loopback): WASAPI (capture/wasapi.rs)
@@ -82,6 +84,11 @@ windows = { version = "0.62", features = [
     "Win32_Media_KernelStreaming",
     "Win32_System_Com",
     "Win32_System_Performance",
+    # Görev çubuğu düğmesi ve uygulama kimliği (platform/windows/taskbar.rs)
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    # Ön plan değişimi bildirimi (platform/windows/foreground.rs)
+    "Win32_UI_Accessibility",
     # IMMDevice::Activate, PROPVARIANT parametresi yüzünden şu iki özelliğe kapılı;
     # kapalıyken metot hiç derlenmiyor ("no method named Activate")
     "Win32_System_Com_StructuredStorage",

@@ -84,6 +84,8 @@ windows = { version = "0.62", features = [
     "Win32_Media_KernelStreaming",
     "Win32_System_Com",
     "Win32_System_Performance",
+    # Odaksız gösterim: kanca yalnız ana thread'e takılıyor (platform/windows/mod.rs)
+    "Win32_System_Threading",
     # Görev çubuğu düğmesi ve uygulama kimliği (platform/windows/taskbar.rs)
     "Win32_System_LibraryLoader",
     "Win32_UI_Shell",
@@ -96,6 +98,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Tauri'nin kullandığı WebView2 bağlaması: ortam paylaşımı (windows/mod.rs) ve çöken
+# sayfanın bildirimi (windows/capture_pool.rs). Sürümü tauri'ninkiyle aynı olmalı.
+webview2-com = "0.39"
 # Video kaydı ve kaydırmalı yakalama kare akışı: Windows.Graphics.Capture (kare) +
 # Media Foundation (H.264/MP4 kodlama). macOS'taki ScreenCaptureKit'in karşılığı.
 # Windows 10 1903+ ister; crate kendi `windows` 0.61'ini getiriyor (bizimki 0.62,

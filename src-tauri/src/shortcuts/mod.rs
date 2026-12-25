@@ -110,7 +110,13 @@ fn claim(app: &tauri::AppHandle, accel: &str, key: ShortcutKey) -> bool {
             return;
         }
         // Eklentinin kilidi altındayız — eylemi ertele (bkz. `defer_to_main`).
-        defer_to_main(&handle, move |h| dispatch(h, key));
+        let pressed = std::time::Instant::now();
+        defer_to_main(&handle, move |h| {
+            // Aradaki süre ana thread'in doluluğu. "Kısayol tutukluk yapıyor" bildiriminde
+            // basışın hiç gelmediğini mi, geç mi işlendiğini yalnız bu satır ayırıyor.
+            log::info!("kısayol {}: basıştan +{} ms sonra işleniyor", key.as_str(), pressed.elapsed().as_millis());
+            dispatch(h, key)
+        });
     });
     match result {
         Ok(_) => true,

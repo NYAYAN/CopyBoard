@@ -136,6 +136,25 @@
         });
     }
 
+    // Ham kareyi WebView2'nin paylaşılan belleğinden alır (Windows; sebebi
+    // `capture::share_capture_frame`de). `null`: verilemedi, çağıran eski yola düşsün.
+    async function takeSharedFrame() {
+        const webview = window.chrome && window.chrome.webview;
+        if (!webview || !webview.releaseBuffer) return null;
+        let onArrive;
+        const arrived = new Promise((resolve) => { onArrive = (e) => resolve(e.getBuffer()); });
+        webview.addEventListener('sharedbufferreceived', onArrive);
+        try {
+            if (!await invoke('share_capture_frame')) return null;
+            const shared = await arrived;
+            const own = shared.slice(0);
+            webview.releaseBuffer(shared);
+            return own;
+        } finally {
+            webview.removeEventListener('sharedbufferreceived', onArrive);
+        }
+    }
+
     // ── "Hazırım" el sıkışması ──────────────────────────────────────────────
     // `listen()` bir promise; dinleyici ancak o çözülünce kuruluyor. Ana süreç ilk
     // durumu erken yayınlarsa mesaj SESSİZCE DÜŞER — bu hata toast'ta, görüntüleyicide
@@ -147,6 +166,11 @@
     // kayıtlar sırasız tamamlanıyor: ilk kurulanda haber vermek, ana sürecin öbürlerinin
     // ilk olayını dinleyicileri kurulmadan yayınlaması demekti. Açılışta aynı turda
     // kaydedilenler `readyWaits`te toplanıyor; ilk kayıt çözüldüğünde hepsi orada.
+    //
+    // Bildirim sayfanın adresini de taşıyor: Windows'ta yakalama overlay'inin penceresi
+    // oturumlar arasında yaşıyor, sayfası yenileniyor. Ana süreç kapanmış bir oturumun
+    // geç kalan bildirimini bununla eliyor (bkz. windows/capture_pool.rs).
+    const PAGE = location.pathname + location.search;
     let readySent = false;
     const readyWaits = [];
     function ready(listenPromise) {
@@ -156,7 +180,7 @@
             .then(() => {
                 if (readySent) return;   // pencere başına bir kez yeter
                 readySent = true;
-                send('window_ready');
+                send('window_ready', { page: PAGE });
             });
     }
 
@@ -249,7 +273,7 @@
             ready(on('capture-screen', async (meta) => {
                 let bytes = null;
                 try {
-                    bytes = await invoke('take_capture_frame');
+                    bytes = (meta.raw && await takeSharedFrame()) || await invoke('take_capture_frame');
                 } catch (e) {
                     console.error('[api] kare alınamadı:', e);
                 }
@@ -262,11 +286,27 @@
                                  bytes.length + ' eleman dönüştürülüyor');
                     bytes = new Uint8Array(bytes).buffer;
                 }
+                // Windows kareyi sıkıştırmadan veriyor (`capture::screenshot::RAW`). Dördüncü
+                // baytı ekran kartı dolduruyor ve güvenilmez; ekran her zaman opak.
+                //
+                // Sayfa bunu tuvale `putImageData` ile YAZMALI. `drawImage` her kareyi yeni
+                // bir görüntü sayıp Chromium'un ekran kartı önbelleğine koyuyor; süreç oturumdan
+                // uzun yaşadığı için orada birikiyordu (yakalama başına ~9 MB, ~260 MB'a kadar).
+                if (meta.raw && bytes && bytes.byteLength) {
+                    try {
+                        const pixels = new Uint32Array(bytes);
+                        for (let i = 0; i < pixels.length; i++) pixels[i] |= 0xff000000;
+                        bytes = new ImageData(new Uint8ClampedArray(bytes), meta.width, meta.height);
+                    } catch (e) {
+                        console.error('[api] ham kare okunamadı:', e);
+                        bytes = null; // sayfa yeni kare istiyor
+                    }
+                }
                 cb(bytes, meta.mode, meta.sourceId, meta.quality,
                    meta.width, meta.height, meta.multiMonitor);
             })),
         onCaptureReset: (cb) => on('capture-reset', cb),
-        notifyReady: () => send('snip_ready'),
+        notifyReady: () => send('snip_ready', { page: PAGE }),
         retryCapture: () => send('capture_retry'),
         claimCaptureMonitor: () => send('capture_claim_monitor'),
         closeSnipper: () => send('snip_close'),

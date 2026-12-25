@@ -8,12 +8,16 @@
 //! görüntüsü gelene dek tamamen şeffaf olduğu için, zaten ekranda olması yakalanan
 //! görüntüyü kirletemiyor.
 //!
+//! Windows'ta pencereler oturumlar arasında YAŞIYOR (`windows::capture_pool`): basışta
+//! kurulacak bir şey yok, yakalama hemen başlıyor ve overlay kare boyanınca gösteriliyor.
+//!
 //! ## Kare teslimi
 //!
 //! Electron `webContents.send('capture-screen', pngBuffer, …)` ile itiyordu. Tauri'nin
 //! `emit`'i JSON serialize ediyor — 3,6 MB'lık bir PNG, ~15 MB'lık sayı dizisine
 //! dönerdi. Bunun yerine METADATA itiliyor, renderer da kareyi `invoke` ile ÇEKİYOR
-//! ([`take_capture_frame`]); `tauri::ipc::Response` ham bayt döndürüyor.
+//! ([`take_capture_frame`]); `tauri::ipc::Response` ham bayt döndürüyor. Windows'ta kare
+//! sıkıştırılmıyor ve paylaşılan bellekten geçiyor ([`share_capture_frame`]).
 //! `api-tauri.js` bu iki adımı birleştirip `onCaptureScreen`'in eski imzasını koruyor.
 
 // Video kaydı ve kaydırma akışı platform başına ayrı dosyada, AYNI modül adı ve aynı
@@ -89,15 +93,37 @@ pub struct CaptureState {
     frames: Mutex<HashMap<String, screenshot::Frame>>,
     /// Pencere etiketi → kaç kez yeniden yakalama istendi.
     retries: Mutex<HashMap<String, u32>>,
-    /// Renderer'ı dinleyicisini kurmadan ÖNCE hazırlanan kareler için bekleme odası.
-    /// Bkz. [`deliver`].
-    pending: Mutex<HashMap<String, CaptureMeta>>,
-    /// `window_ready` göndermiş overlay etiketleri.
-    ready: Mutex<HashSet<String>>,
+    /// Pencere etiketi → sayfasıyla el sıkışmanın durumu. Bkz. [`deliver`].
+    pages: Mutex<HashMap<String, Handshake>>,
+    /// Bu oturumda kullanıcıya gerçekten gösterilen overlay'ler.
+    shown: Mutex<HashSet<String>>,
+    /// Oturum sayacı: `begin` ve `finish` artırıyor. Geç biten bir yakalama thread'i ya
+    /// da bekçi kendi oturumu kapandıysa bunu görüp sonraki oturuma dokunmuyor.
+    session: std::sync::atomic::AtomicU64,
     /// Odak izleyicisinin nesli. `start` artırıp kendi değerini izleyiciye veriyor,
     /// `finish` yine artırıyor; değer değişince izleyici çıkıyor. Bkz.
     /// [`follow_cursor_focus`].
     focus_gen: std::sync::atomic::AtomicU64,
+}
+
+/// Bir overlay sayfasıyla el sıkışmanın durumu — TEK kilit altında.
+///
+/// `ready` ile `pending` ayrı kilitlerdeydi: [`deliver`] "hazır değil" deyip kareyi
+/// beklemeye koymadan hemen önce [`window_ready`] araya girebiliyordu. Kare o zaman
+/// sonsuza dek bekliyor, overlay hiç açılmıyor ve her yeni basış "İşlem devam ediyor..."
+/// diyordu.
+#[derive(Default)]
+struct Handshake {
+    /// Pencerede yüklü olan (ya da yüklenmekte olan) HTML.
+    #[cfg(target_os = "windows")]
+    path: &'static str,
+    /// O yüklenişin tam adresi. Pencere oturumlar arasında yaşadığı için ÖNCEKİ sayfanın
+    /// geç kalan bildirimi ancak bununla ayırt ediliyor.
+    #[cfg(target_os = "windows")]
+    address: String,
+    ready: bool,
+    /// Renderer'ı dinleyicisini kurmadan ÖNCE hazırlanan karenin metadatası.
+    pending: Option<CaptureMeta>,
 }
 
 /// Renderer'a itilen metadata. Kare AYRI çekiliyor.
@@ -113,12 +139,27 @@ pub struct CaptureMeta {
     pub height: u32,
     #[serde(rename = "multiMonitor")]
     pub multi_monitor: bool,
+    /// Kare ham RGBA mı, PNG mi (bkz. `screenshot::RAW`).
+    pub raw: bool,
 }
 
 pub const MAX_RETRIES: u32 = 2;
 
 /// Yakalamayı başlatır. `mode`: `draw` | `ocr` | `color` | `video` | `scroll`.
 pub fn start(app: &tauri::AppHandle, mode: &str) {
+    // Windows'ta overlay oturumlar arasında yaşıyor; oturumun başı ve sonu
+    // ([`close_all`]) AYNI thread'de sıraya girmeli. Widget düğmesi buraya async bir
+    // komuttan geliyor.
+    #[cfg(target_os = "windows")]
+    {
+        let (h, mode) = (app.clone(), mode.to_string());
+        let _ = app.run_on_main_thread(move || begin(&h, &mode));
+    }
+    #[cfg(not(target_os = "windows"))]
+    begin(app, mode);
+}
+
+fn begin(app: &tauri::AppHandle, mode: &str) {
     // ── macOS ekran kaydı izni ───────────────────────────────────────────────
     #[cfg(target_os = "macos")]
     if !crate::platform::macos::permissions::has_screen_recording() {
@@ -155,7 +196,11 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
         let state = app.state::<AppState>();
         let mut rt = state.runtime.lock().unwrap();
         if rt.is_capturing {
+            #[cfg(target_os = "windows")]
+            let open_mode = rt.last_mode.clone();
             drop(rt);
+            #[cfg(target_os = "windows")]
+            focus_open_overlay(app, &open_mode);
             crate::windows::toast::show(app, "İşlem devam ediyor...", "warning");
             return;
         }
@@ -163,6 +208,11 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
         rt.last_mode = mode.to_string();
     }
     *CAPTURE_T0.lock().unwrap() = Some(std::time::Instant::now());
+    let session = app
+        .state::<CaptureState>()
+        .session
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+        + 1;
 
     let monitors = geom::all_monitors(app);
     if monitors.is_empty() {
@@ -183,13 +233,77 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
         log::info!("çok monitör yakalama: {}", desc.join(" | "));
     }
 
+    let grab = Grab {
+        app: app.clone(),
+        session,
+        mode: mode.to_string(),
+        quality: app.state::<AppState>().settings().video_quality(),
+        labels: Vec::new(),
+        monitors,
+        #[cfg(target_os = "windows")]
+        settle: false,
+    };
+    open_overlays(app, grab);
+
+    // Çok monitörde odak imleci izlesin — kısayola bir ekranda basıp öteki
+    // ekranda seçim yapmak için. Tek monitörde izleyecek bir şey yok.
+    #[cfg(target_os = "macos")]
+    if multi {
+        let gen = app
+            .state::<CaptureState>()
+            .focus_gen
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        follow_cursor_focus(app.clone(), gen);
+    }
+}
+
+/// Overlay'leri hazırlar ve yakalamayı başlatır.
+///
+/// Windows'ta yakalama ÖNCE başlıyor: overlay hazır beklediği için pencere tarafının işi
+/// yok denecek kadar az, ekran da basıldığı andaki hâliyle alınıyor. Ön kurulum
+/// yetişmediyse pencere burada kurulurken kare arka planda çoktan hazır oluyor.
+#[cfg(target_os = "windows")]
+fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
+    use crate::windows::capture_pool as pool;
+    pool::note_foreground();
+
+    // Yakalama sırasında widget yakalanan görüntüye girmemeli.
+    grab.settle = app
+        .get_webview_window(crate::windows::widget::LABEL)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    crate::windows::hide_if_open(app, crate::windows::widget::LABEL);
+
+    let (mode, session, monitors) = (grab.mode.clone(), grab.session, grab.monitors.clone());
+    grab.labels = (0..monitors.len()).map(crate::windows::capture::label_for).collect();
+    std::thread::spawn(move || grab.run());
+
+    let mut ready = 0;
+    for (i, m) in monitors.iter().enumerate() {
+        match pool::acquire(app, &mode, i, m) {
+            Ok(()) => ready += 1,
+            Err(e) => log::error!("yakalama overlay'i hazırlanamadı ({i}): {e}"),
+        }
+    }
+    if ready == 0 {
+        close_all(app, None);
+        crate::windows::toast::show(app, "Ekran görüntüsü alınamadı. Lütfen tekrar deneyin.", "error");
+        return;
+    }
+    watch_opening(app, session);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
     // Yakalama sırasında widget yakalanan görüntüye girmemeli.
     crate::windows::hide_if_open(app, "widget");
 
     // Overlay'leri ÖNCE aç — yükleme yakalamalarla paralel yürüsün.
+    let monitors = grab.monitors.clone();
+    let mode = grab.mode.clone();
     let mut labels = Vec::new();
     for (i, m) in monitors.iter().enumerate() {
-        match crate::windows::capture::create(app, mode, i, m) {
+        match crate::windows::capture::create(app, &mode, i, m) {
             Ok(w) => {
                 // Electron oturumu pencerenin `closed` olayından bitiriyordu — yani
                 // pencere NASIL kapanırsa kapansın. Portta yalnız `close_all` bitiriyordu;
@@ -223,36 +337,44 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
             }
         }
     }
-
-    // Çok monitörde odak imleci izlesin — kısayola bir ekranda basıp öteki
-    // ekranda seçim yapmak için. Tek monitörde izleyecek bir şey yok.
-    #[cfg(target_os = "macos")]
-    if multi {
-        let gen = app
-            .state::<CaptureState>()
-            .focus_gen
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-            + 1;
-        follow_cursor_focus(app.clone(), gen);
-    }
-
-    let quality = app.state::<AppState>().settings().video_quality();
-    let handle = app.clone();
-    let mode_owned = mode.to_string();
-    let monitors_owned = monitors.clone();
+    grab.labels = labels;
 
     // Yakalama arka planda: ana thread pencereleri çizmeye devam etsin.
-    std::thread::spawn(move || {
+    std::thread::spawn(move || grab.run());
+}
+
+/// Bir oturumun yakalama işi: her monitörü yakalayıp kareyi kendi overlay'ine verir.
+struct Grab {
+    app: tauri::AppHandle,
+    session: u64,
+    mode: String,
+    quality: String,
+    monitors: Vec<geom::MonitorInfo>,
+    /// Monitör sırasıyla overlay etiketleri; kurulamayanınki boş.
+    labels: Vec<String>,
+    /// Az önce bir pencere gizlendi: ekrandan silinmesini bekle.
+    #[cfg(target_os = "windows")]
+    settle: bool,
+}
+
+impl Grab {
+    fn run(self) {
+        #[cfg(target_os = "windows")]
+        if self.settle {
+            crate::platform::windows::wait_for_composition();
+        }
+        let Grab { app: handle, session, mode, quality, monitors, labels, .. } = self;
+        let multi = monitors.len() > 1;
         let mut any = false;
-        for chunk_start in (0..monitors_owned.len()).step_by(CONCURRENCY) {
-            let end = (chunk_start + CONCURRENCY).min(monitors_owned.len());
+        for chunk_start in (0..monitors.len()).step_by(CONCURRENCY) {
+            let end = (chunk_start + CONCURRENCY).min(monitors.len());
             let batch: Vec<_> = (chunk_start..end).collect();
 
             let results: Vec<_> = std::thread::scope(|s| {
                 let handles: Vec<_> = batch
                     .iter()
                     .map(|&i| {
-                        let m = monitors_owned[i].clone();
+                        let m = monitors[i].clone();
                         s.spawn(move || (i, screenshot::capture_monitor(&m, i)))
                     })
                     .collect();
@@ -264,8 +386,11 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
                 match frame {
                     Some(f) => {
                         any = true;
-                        deliver(&handle, label, f, &mode_owned, &quality, multi);
+                        deliver(&handle, session, label, f, &mode, &quality, multi);
                     }
+                    #[cfg(target_os = "windows")]
+                    None => drop_overlay(&handle, session, label),
+                    #[cfg(not(target_os = "windows"))]
                     None => crate::windows::close_if_open(&handle, label),
                 }
             }
@@ -274,11 +399,22 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
         if !any {
             let h = handle.clone();
             let _ = handle.run_on_main_thread(move || {
+                if !is_current(&h, session) {
+                    return;
+                }
                 close_all(&h, None);
                 crate::windows::toast::show(&h, "Ekran görüntüsü alınamadı. Lütfen tekrar deneyin.", "error");
             });
         }
-    });
+    }
+}
+
+/// Bu oturum hâlâ açık mı? macOS'ta her zaman `true`: orada `finish`, geç gelen bir
+/// `Destroyed` ile YENİ oturumun içinde ikinci kez çalışabiliyor ve sayaç bunu bir
+/// kapanış sanırdı; bayat kare zaten ölü pencereye gidiyor.
+fn is_current(app: &tauri::AppHandle, session: u64) -> bool {
+    !cfg!(target_os = "windows")
+        || app.state::<CaptureState>().session.load(std::sync::atomic::Ordering::Acquire) == session
 }
 
 /// Kareyi sakla ve pencereye "hazır" de.
@@ -298,9 +434,11 @@ pub fn start(app: &tauri::AppHandle, mode: &str) {
 ///
 /// Pratikte yakalama (~30 ms) sayfa yüklemesinden (~100 ms) hızlı bitiyor, yani bu
 /// yol NORMALDE devreye giriyor — ölçüldüğünde marj ~100 ms'ydi, yani makine
-/// yüklüyken ters dönebilecek kadar dar.
+/// yüklüyken ters dönebilecek kadar dar. Windows'ta sayfa çoğu zaman önceden hazır;
+/// bekleme yalnız kip değişince ve kapanıştan hemen sonraki basışta gerekiyor.
 fn deliver(
     app: &tauri::AppHandle,
+    session: u64,
     label: &str,
     frame: screenshot::Frame,
     mode: &str,
@@ -314,28 +452,52 @@ fn deliver(
         width: frame.width,
         height: frame.height,
         multi_monitor: multi,
+        raw: screenshot::RAW,
     };
-    log::debug!("kare teslim: {label} {}x{} ({} bayt PNG)", frame.width, frame.height, frame.png.len());
-    if let Some(ms) = elapsed_since_begin_ms() {
-        log::info!("PERF kare teslim {label} +{ms} ms");
-    }
     let state = app.state::<CaptureState>();
-    state.frames.lock().unwrap().insert(label.to_string(), frame);
-
-    if state.ready.lock().unwrap().contains(label) {
+    log::debug!("kare teslim: {label} {}x{} ({} bayt)", frame.width, frame.height, frame.bytes.len());
+    let now = {
+        let mut pages = state.pages.lock().unwrap();
+        // Denetim ve kayıt AYNI kilitte: `finish` sayacı artırıp ancak ondan sonra bu
+        // kilidi alıyor. Araya kapanış girseydi bayat kare sonraki oturumda görünürdü.
+        if !is_current(app, session) {
+            log::info!("{label}: kare geldi ama oturum kapanmış — atıldı");
+            return;
+        }
+        if let Some(ms) = elapsed_since_begin_ms() {
+            log::info!("PERF kare teslim {label} +{ms} ms");
+        }
+        state.frames.lock().unwrap().insert(label.to_string(), frame);
+        let page = pages.entry(label.to_string()).or_default();
+        if page.ready {
+            Some(meta)
+        } else {
+            page.pending = Some(meta);
+            None
+        }
+    };
+    if let Some(meta) = now {
         crate::windows::emit_to(app, label, "capture-screen", meta);
-    } else {
-        state.pending.lock().unwrap().insert(label.to_string(), meta);
     }
 }
 
 /// Bir overlay renderer'ı dinleyicilerini kurdu. Kare hazırsa şimdi teslim edilir.
-pub fn window_ready(app: &tauri::AppHandle, label: &str) {
+///
+/// `address`: sayfanın kendi adresi (`location.pathname + location.search`).
+pub fn window_ready(app: &tauri::AppHandle, label: &str, address: Option<&str>) {
     let pending = {
         let state = app.state::<CaptureState>();
-        state.ready.lock().unwrap().insert(label.to_string());
-        let taken = state.pending.lock().unwrap().remove(label);
-        taken
+        let mut pages = state.pages.lock().unwrap();
+        let page = pages.entry(label.to_string()).or_default();
+        #[cfg(target_os = "windows")]
+        if address != Some(page.address.as_str()) {
+            log::debug!("{label}: önceki sayfadan gelen 'hazır' yok sayıldı ({address:?})");
+            return;
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = address;
+        page.ready = true;
+        page.pending.take()
     };
     if let Some(meta) = pending {
         log::debug!("{label}: kare bekliyordu, dinleyici kuruldu — şimdi teslim ediliyor");
@@ -348,9 +510,186 @@ pub fn forget_window(app: &tauri::AppHandle, label: &str) {
     // İsabet alanı kaydı da gitsin: pencere öldü, kaydı yaşamamalı (bkz.
     // `windows::capture::create` — bayat kayıt sonraki overlay'i sağır bırakıyordu).
     crate::windows::hit_test::clear(app, label);
+    app.state::<CaptureState>().pages.lock().unwrap().remove(label);
+}
+
+// ── Kalıcı overlay'in oturum tarafı (Windows, bkz. `windows::capture_pool`) ───
+
+/// Pencerenin sayfası değişiyor. Bekleyen kare KORUNUYOR: yakalama, sayfa değişmeden
+/// önce bitmiş olabilir ve kare bu oturumun.
+#[cfg(target_os = "windows")]
+pub(crate) fn expect_page(app: &tauri::AppHandle, label: &str, path: &'static str, address: &str) {
     let state = app.state::<CaptureState>();
-    state.ready.lock().unwrap().remove(label);
-    state.pending.lock().unwrap().remove(label);
+    let mut pages = state.pages.lock().unwrap();
+    let page = pages.entry(label.to_string()).or_default();
+    page.path = path;
+    page.address = address.to_string();
+    page.ready = false;
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn page_path(app: &tauri::AppHandle, label: &str) -> Option<&'static str> {
+    app.state::<CaptureState>().pages.lock().unwrap().get(label).map(|p| p.path)
+}
+
+/// Bu adres yüklenmek istendi ve hâlâ "hazırım" demedi mi?
+#[cfg(target_os = "windows")]
+pub(crate) fn is_waiting_for(app: &tauri::AppHandle, label: &str, address: &str) -> bool {
+    app.state::<CaptureState>()
+        .pages
+        .lock()
+        .unwrap()
+        .get(label)
+        .is_some_and(|p| p.address == address && !p.ready)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn is_active(app: &tauri::AppHandle) -> bool {
+    app.state::<AppState>().runtime.lock().unwrap().is_capturing
+}
+
+/// Overlay ekrandaki oturumun parçası mı? Pencerenin varlığı artık bunu söylemiyor.
+#[cfg(target_os = "windows")]
+pub(crate) fn in_session(app: &tauri::AppHandle, label: &str) -> bool {
+    app.state::<CaptureState>().overlays.lock().unwrap().contains_key(label)
+}
+
+/// Overlay ekrandaki oturumun parçasıysa kipi ve monitörü: yerine yenisi kurulacak.
+#[cfg(target_os = "windows")]
+pub(crate) fn session_overlay(app: &tauri::AppHandle, label: &str) -> Option<(String, geom::MonitorInfo)> {
+    let monitor = app.state::<CaptureState>().overlays.lock().unwrap().get(label).cloned()?;
+    let mode = app.state::<AppState>().runtime.lock().unwrap().last_mode.clone();
+    Some((mode, monitor))
+}
+
+/// Yakalanamayan monitörün overlay'i oturumdan çıkıyor; kalan yoksa oturumu
+/// [`Grab::run`] kapatıyor.
+#[cfg(target_os = "windows")]
+fn drop_overlay(app: &tauri::AppHandle, session: u64, label: &str) {
+    let (h, label) = (app.clone(), label.to_string());
+    let _ = app.run_on_main_thread(move || {
+        if !is_current(&h, session) {
+            return;
+        }
+        if h.state::<CaptureState>().overlays.lock().unwrap().remove(&label).is_some() {
+            crate::windows::capture_pool::dismiss(&h, &label);
+        }
+    });
+}
+
+/// Pencere beklenmedik biçimde yok oldu. Oturumun son overlay'iyse oturum da bitmeli:
+/// `is_capturing` takılı kalırsa yakalama KALICI olarak engelleniyor.
+#[cfg(target_os = "windows")]
+pub(crate) fn overlay_destroyed(app: &tauri::AppHandle, label: &str) {
+    forget_window(app, label);
+    let last = {
+        let state = app.state::<CaptureState>();
+        let mut overlays = state.overlays.lock().unwrap();
+        overlays.remove(label).is_some() && overlays.is_empty()
+    };
+    if last {
+        finish(app);
+        crate::windows::toast::show(app, "Ekran görüntüsü alınamadı. Lütfen tekrar deneyin.", "error");
+    }
+}
+
+/// Overlay bu sürede görünmezse oturum bırakılıyor.
+#[cfg(target_os = "windows")]
+const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Sayfası bu sürede yüklenmeyen overlay, oturum sürerken BİR kez yeniden kuruluyor.
+///
+/// Sayfa normalde 0,8 sn dolmadan hazır, makine derleme yaparken bile (217 açılış,
+/// 2026-12-25). Aynı gün açılıştan hemen sonraki üç basışta seçim ekranı gelmedi, günlüğe
+/// göre sayfa hiç yüklenmemişti; 8 sn sonra "alınamadı" deniyordu. Kare saklı durduğu için
+/// sayfa yenilenince kullanıcı hata değil kısa bir gecikme görüyor.
+#[cfg(target_os = "windows")]
+const PAGE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Sayfa cevap vermezse (renderer çöktü, WebView2 takıldı) oturum hiç bitmiyordu: her
+/// basış "İşlem devam ediyor..." diyor, kurtuluşu uygulamayı yeniden başlatmaktı.
+///
+/// Önce sayfa yenileniyor ([`PAGE_RETRY`]), o da olmazsa oturum bırakılıyor.
+#[cfg(target_os = "windows")]
+fn watch_opening(app: &tauri::AppHandle, session: u64) {
+    let h = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PAGE_RETRY);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let inner = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            let _ = tx.send(replace_deaf_overlays(&inner, session));
+        });
+        // Yenilenen pencereye de sürenin tamamı tanınıyor.
+        let replaced = rx.recv().unwrap_or(false);
+        std::thread::sleep(if replaced { OPEN_TIMEOUT } else { OPEN_TIMEOUT - PAGE_RETRY });
+        let inner = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            let state = inner.state::<CaptureState>();
+            if !is_current(&inner, session) || !state.shown.lock().unwrap().is_empty() {
+                return;
+            }
+            let labels: Vec<String> = state.overlays.lock().unwrap().keys().cloned().collect();
+            let deaf = deaf_overlays(&inner);
+            log::error!(
+                "overlay {OPEN_TIMEOUT:?} içinde açılmadı (oturumdakiler {labels:?}, cevap vermeyenler \
+                 {deaf:?}) — oturum bırakılıyor"
+            );
+            close_all(&inner, None);
+            // Hepsi: "hazır" deyip de kareyi boyayamayan sayfa da bozuk.
+            for l in &labels {
+                crate::windows::capture_pool::rebuild(&inner, l);
+            }
+            crate::windows::toast::show(&inner, "Ekran görüntüsü alınamadı. Lütfen tekrar deneyin.", "error");
+        });
+    });
+}
+
+/// Oturumdaki overlay'lerden sayfası henüz "hazırım" dememiş olanlar.
+#[cfg(target_os = "windows")]
+fn deaf_overlays(app: &tauri::AppHandle) -> Vec<String> {
+    let state = app.state::<CaptureState>();
+    let labels: Vec<String> = state.overlays.lock().unwrap().keys().cloned().collect();
+    let pages = state.pages.lock().unwrap();
+    labels.into_iter().filter(|l| !pages.get(l).is_some_and(|p| p.ready)).collect()
+}
+
+/// Oturumun yüklenmemiş sayfalarını yeniler; yenilenen varsa `true`.
+#[cfg(target_os = "windows")]
+fn replace_deaf_overlays(app: &tauri::AppHandle, session: u64) -> bool {
+    if !is_current(app, session) {
+        return false;
+    }
+    let deaf = deaf_overlays(app);
+    for label in &deaf {
+        log::warn!("{label}: sayfa {PAGE_RETRY:?} içinde yüklenmedi — pencere oturum sürerken yenileniyor");
+        crate::windows::capture_pool::replace(app, label);
+    }
+    !deaf.is_empty()
+}
+
+/// Overlay zaten açıkken yeniden basıldı: klavye odağı başka pencerede kalmışsa Esc ve
+/// Enter ona ulaşmıyor, açık seçim "takılmış" görünüyordu. İmlecin ekranındaki overlay
+/// öne alınıyor. Kayıtta ve kaydırmada DEĞİL: orada odak bilerek alttaki uygulamada.
+#[cfg(target_os = "windows")]
+fn focus_open_overlay(app: &tauri::AppHandle, mode: &str) {
+    if matches!(mode, "video" | "scroll") {
+        return;
+    }
+    let state = app.state::<CaptureState>();
+    let cursor = geom::cursor_position(app);
+    let label = {
+        let shown = state.shown.lock().unwrap();
+        let overlays = state.overlays.lock().unwrap();
+        cursor
+            .and_then(|(x, y)| {
+                overlays.iter().find(|(l, m)| shown.contains(*l) && m.contains(x, y)).map(|(l, _)| l.clone())
+            })
+            .or_else(|| shown.iter().next().cloned())
+    };
+    if let Some(w) = label.and_then(|l| app.get_webview_window(&l)) {
+        let _ = w.set_focus();
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -387,14 +726,59 @@ pub fn take_capture_frame(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, CaptureState>,
 ) -> tauri::ipc::Response {
-    let frames = state.frames.lock().unwrap();
-    let png = frames.get(window.label()).map(|f| f.png.clone()).unwrap_or_default();
+    let mut frames = state.frames.lock().unwrap();
+    // Ham kare 4K'da 33 MB; sayfa aldıktan sonra oturum boyunca (video kaydında
+    // dakikalarca) tutmanın anlamı yok. İkinci bir istek boş dönerse sayfa yeni kare istiyor.
+    let bytes = if screenshot::RAW {
+        frames.remove(window.label()).map(|f| f.bytes)
+    } else {
+        frames.get(window.label()).map(|f| f.bytes.clone())
+    }
+    .unwrap_or_default();
     log::debug!(
         "kare çekildi: {} → {} bayt (önbellekteki etiketler: {:?})",
-        window.label(), png.len(), frames.keys().collect::<Vec<_>>()
+        window.label(), bytes.len(), frames.keys().collect::<Vec<_>>()
     );
     drop(frames);
-    tauri::ipc::Response::new(png)
+    tauri::ipc::Response::new(bytes)
+}
+
+/// Ham kareyi sayfaya paylaşılan bellekle verir (Windows). `false`: olmadı, kare yerinde
+/// duruyor ve sayfa [`take_capture_frame`]e düşüyor.
+///
+/// O yol WebView2'nin özel protokolünden geçiyor ve 1920×1200'lük ham kareyi (9 MB)
+/// ~110 ms'de taşıyor (ölçüldü, 2026-12-24) — sıkıştırmamanın kazancını geri alırdı.
+/// Paylaşılan bellekte iki kopya var, o kadar.
+#[tauri::command]
+pub async fn share_capture_frame(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let (app, label) = (window.app_handle().clone(), window.label().to_string());
+        let frames = || app.state::<CaptureState>().inner().frames.lock().unwrap();
+        let Some(frame) = frames().remove(&label) else { return false };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asked = window.with_webview(move |webview| {
+            let shared = crate::platform::windows::share_with_page(&webview, &frame.bytes);
+            let _ = tx.send((shared, frame));
+        });
+        if asked.is_err() {
+            return false;
+        }
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok((Ok(()), _)) => true,
+            Ok((Err(e), frame)) => {
+                log::warn!("{label}: kare paylaşılan bellekle verilemedi: {e}");
+                frames().insert(label, frame);
+                false
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        false
+    }
 }
 
 /// Overlay kullanılamaz bir görüntü aldı (boş, ya da çözülemeyen bir PNG).
@@ -404,6 +788,12 @@ pub fn take_capture_frame(
 #[tauri::command]
 pub async fn capture_retry(app: tauri::AppHandle, window: tauri::WebviewWindow) {
     let label = window.label().to_string();
+    let session = app.state::<CaptureState>().session.load(std::sync::atomic::Ordering::Acquire);
+    // Penceresi yaşamaya devam ettiği için kapanmış bir oturumun sayfası da isteyebiliyor.
+    #[cfg(target_os = "windows")]
+    if !in_session(&app, &label) {
+        return;
+    }
     let count = {
         let state = app.state::<CaptureState>();
         let mut retries = state.retries.lock().unwrap();
@@ -430,10 +820,13 @@ pub async fn capture_retry(app: tauri::AppHandle, window: tauri::WebviewWindow) 
 
     let handle = app.clone();
     std::thread::spawn(move || match screenshot::capture_monitor(&m, index) {
-        Some(frame) => deliver(&handle, &label, frame, &mode, &quality, multi),
+        Some(frame) => deliver(&handle, session, &label, frame, &mode, &quality, multi),
         None => {
             let h = handle.clone();
             let _ = handle.run_on_main_thread(move || {
+                if !is_current(&h, session) {
+                    return;
+                }
                 close_all(&h, None);
                 crate::windows::toast::show(&h, "Ekran görüntüsü alınamadı. Lütfen tekrar deneyin.", "error");
             });
@@ -443,7 +836,7 @@ pub async fn capture_retry(app: tauri::AppHandle, window: tauri::WebviewWindow) 
 
 /// Overlay kullanılabilir bir görüntü aldı → göster.
 #[tauri::command]
-pub async fn snip_ready(window: tauri::WebviewWindow) {
+pub async fn snip_ready(window: tauri::WebviewWindow, page: Option<String>) {
     // ── SIRA: önce uygulamayı öne al, SONRA göster ve odakla ────────────────
     //
     // Kullanıcı bildirdi: "ekran görüntüsü, kaydırmalı, video ve OCR'da doğrudan
@@ -466,6 +859,13 @@ pub async fn snip_ready(window: tauri::WebviewWindow) {
     // ana pencere de aynı sebeple `activate_app()` çağırıyor
     // (bkz. `main_window::show`).
     let app = window.app_handle().clone();
+    #[cfg(target_os = "windows")]
+    if !accepts_ready(&app, window.label(), page.as_deref()) {
+        log::info!("{}: kapanmış oturumdan gelen 'görüntü hazır' yok sayıldı", window.label());
+        return;
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = page;
 
     // ── ODAK, İMLECİN BULUNDUĞU EKRANDAKİ overlay'e ─────────────────────────
     //
@@ -522,6 +922,21 @@ pub async fn snip_ready(window: tauri::WebviewWindow) {
     #[cfg(all(debug_assertions, target_os = "macos"))]
     let probe = window.clone();
     let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "windows")]
+        {
+            // Ana thread'e gelene dek oturum kapanmış olabilir; pencere artık yok
+            // olmadığı için göstermek ölü bir karartma bırakırdı.
+            let app = target.app_handle();
+            if !in_session(app, target.label()) {
+                return;
+            }
+            crate::windows::capture_pool::before_show(app, &target);
+            app.state::<CaptureState>().shown.lock().unwrap().insert(target.label().to_string());
+            #[cfg(debug_assertions)]
+            if crate::qa_overlay::intercept(app) {
+                return;
+            }
+        }
         if bu_ekranda {
             // ── SIRA ÖNEMLİ: activate ÖNCE, show SONRA ──────────────────────
             //
@@ -566,6 +981,11 @@ pub async fn snip_ready(window: tauri::WebviewWindow) {
         // farkı doğmuyor.
         #[cfg(target_os = "macos")]
         if crate::platform::macos::order_front(&target).is_ok() {
+            return;
+        }
+        // Windows'ta da `show()` pencereyi etkinleştiriyor.
+        #[cfg(target_os = "windows")]
+        if crate::platform::show_inactive(&target).is_ok() {
             return;
         }
         let _ = target.show();
@@ -630,6 +1050,20 @@ pub async fn snip_ready(window: tauri::WebviewWindow) {
     }
 }
 
+/// `snip_ready` bu oturumun sayfasından mı geliyor? Pencere oturumlar arasında yaşadığı
+/// için kapanmış bir oturumun sayfası da bunu gönderebiliyor.
+#[cfg(target_os = "windows")]
+fn accepts_ready(app: &tauri::AppHandle, label: &str, address: Option<&str>) -> bool {
+    in_session(app, label)
+        && app
+            .state::<CaptureState>()
+            .pages
+            .lock()
+            .unwrap()
+            .get(label)
+            .is_some_and(|p| address == Some(p.address.as_str()))
+}
+
 /// Bir monitörde yeni seçim başladı → DİĞER monitörlere seçimlerini temizlemelerini
 /// söyle. Overlay'ler açık, karanlık VE etkileşimli kalıyor, böylece yalnız en son
 /// seçim var oluyor ve kullanıcı serbestçe başka monitörde yeniden seçebiliyor.
@@ -649,6 +1083,32 @@ pub async fn snip_close(app: tauri::AppHandle) {
 
 /// Her monitörün overlay'ini kapatır. `keep` verilirse o pencere hayatta kalır —
 /// video kaydı bir monitörde başladığında diğerlerinin gitmesi gerekiyor.
+///
+/// Windows'ta pencereler GİZLENİYOR (bkz. `windows::capture_pool`) ve iş ana thread'de
+/// sıraya giriyor: çağıranların çoğu bir tokio thread'i, araya giren yeni bir basış yarı
+/// kapanmış bir oturumla karşılaşmamalı.
+#[cfg(target_os = "windows")]
+pub fn close_all(app: &tauri::AppHandle, keep: Option<&str>) {
+    let (h, keep) = (app.clone(), keep.map(str::to_string));
+    let _ = app.run_on_main_thread(move || {
+        let labels = dismissable(&h, keep.as_deref());
+        crate::windows::capture_pool::give_foreground_back(&h, &labels);
+        for label in &labels {
+            crate::windows::capture_pool::dismiss(&h, label);
+        }
+        finish(&h);
+    });
+}
+
+/// Oturumdaki overlay'ler, `keep` hariç.
+#[cfg(target_os = "windows")]
+fn dismissable(app: &tauri::AppHandle, keep: Option<&str>) -> Vec<String> {
+    let state = app.state::<CaptureState>();
+    let overlays = state.overlays.lock().unwrap();
+    overlays.keys().filter(|l| Some(l.as_str()) != keep).cloned().collect()
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn close_all(app: &tauri::AppHandle, keep: Option<&str>) {
     let labels: Vec<String> = app
         .webview_windows()
@@ -686,6 +1146,18 @@ pub fn overlay_window_ids(app: &tauri::AppHandle) -> Vec<u32> {
 
 /// Bir pencere HARİÇ diğer overlay'leri kapatır — video/kaydırma tek monitörde
 /// sürerken diğerlerinin gitmesi gerekiyor. Oturumu BİTİRMEZ.
+#[cfg(target_os = "windows")]
+pub fn close_all_except(app: &tauri::AppHandle, keep: &str) {
+    let (h, keep) = (app.clone(), keep.to_string());
+    let _ = app.run_on_main_thread(move || {
+        for label in dismissable(&h, Some(&keep)) {
+            h.state::<CaptureState>().overlays.lock().unwrap().remove(&label);
+            crate::windows::capture_pool::dismiss(&h, &label);
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn close_all_except(app: &tauri::AppHandle, keep: &str) {
     let labels: Vec<String> = app
         .webview_windows()
@@ -791,9 +1263,17 @@ pub fn finish(app: &tauri::AppHandle) {
         state.runtime.lock().unwrap().is_capturing = false;
     }
     let cs = app.state::<CaptureState>();
+    // Sayaç ÖNCE: bundan sonra `deliver` kare kaydedemiyor (bkz. oradaki kilit notu).
+    cs.session.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    // Pencere yaşamaya devam ediyor; sahipsiz kalan metadata sonraki oturuma sızmasın.
+    #[cfg(target_os = "windows")]
+    for page in cs.pages.lock().unwrap().values_mut() {
+        page.pending = None;
+    }
     cs.frames.lock().unwrap().clear();
     cs.retries.lock().unwrap().clear();
     cs.overlays.lock().unwrap().clear();
+    cs.shown.lock().unwrap().clear();
     // Odak izleyicisini durdur (overlay haritasının boşalması da durduruyor;
     // ikisi birden, izleyici hangisini önce görürse).
     cs.focus_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);

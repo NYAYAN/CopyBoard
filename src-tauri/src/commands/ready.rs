@@ -21,8 +21,11 @@
 //! kullanıyordu (kareyi kendisi ÇEKİYOR), o yüzden orada bu hata hiç olmadı.
 
 /// Renderer dinleyicilerini kurdu ve ilk durumu almaya hazır.
+///
+/// `page`: sayfanın adresi. Yalnız yakalama overlay'i kullanıyor: Windows'ta penceresi
+/// sayfasından uzun yaşıyor ve bildirimin hangi yükleyişten geldiği bilinmeli.
 #[tauri::command]
-pub async fn window_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+pub async fn window_ready(app: tauri::AppHandle, window: tauri::WebviewWindow, page: Option<String>) {
     match window.label() {
         crate::windows::toast::LABEL => crate::windows::toast::ready(&app),
         crate::windows::viewer::LABEL => super::viewer::send_initial_state(&app),
@@ -39,7 +42,7 @@ pub async fn window_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
             crate::gallery::broadcast(&app);
         }
         other if other.starts_with(crate::windows::capture::PREFIX) => {
-            crate::capture::window_ready(&app, other)
+            crate::capture::window_ready(&app, other, page.as_deref())
         }
         other => log::debug!("'{other}' penceresi hazır (ilk durum gerektirmiyor)"),
     }

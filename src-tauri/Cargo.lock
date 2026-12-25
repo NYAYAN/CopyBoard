@@ -758,6 +758,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tesseract-rs",
  "uuid",
+ "webview2-com",
  "window-vibrancy",
  "windows 0.62.2",
  "windows-capture",

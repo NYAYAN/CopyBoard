@@ -46,7 +46,20 @@ pub fn show(app: &tauri::AppHandle, message: &str, kind: &str) {
         rt.toast_ready = false;
         rt.pending_toast = Some((message.to_string(), kind.to_string()));
     }
+    create(app);
+}
 
+/// Pencereyi mesaj gelmeden kurar. İlk bildirim çoğu zaman bir yakalamanın ORTASINDA
+/// çıkıyor ("İşlem devam ediyor..."); pencere o an kurulursa ana thread'i WebView2
+/// cevap verene dek tutuyor ve bekleyen kısayollar daha da gecikiyordu.
+#[cfg(target_os = "windows")]
+pub fn prepare(app: &tauri::AppHandle) {
+    if app.get_webview_window(LABEL).is_none() {
+        create(app);
+    }
+}
+
+fn create(app: &tauri::AppHandle) {
     match super::build(
         app,
         super::WindowSpec {
@@ -105,8 +118,15 @@ fn present(app: &tauri::AppHandle, message: &str, kind: &str) {
     // Bu yüzden: önce göster, sonra yerleştir. Pencere şeffaf ve içeriği
     // (kart) `show` sınıfı eklenene dek ekran dışında park ettiği için,
     // bu sıradaki bir kare titremesi kullanıcıya görünmüyor.
-    // show() — set_focus() DEĞİL: pencere focusable:false, odak yerinde kalır.
-    if let Err(e) = window.show() {
+    // show() — set_focus() DEĞİL: pencere focusable:false, odak yerinde kalır. Windows'ta
+    // bu yetmiyor: önde bizim penceremiz varsa odak yine bildirime geçiyordu
+    // (bkz. `platform::windows::show_inactive`).
+    #[cfg(target_os = "windows")]
+    let shown = crate::platform::show_inactive(&window)
+        .and_then(|_| crate::platform::order_front(&window));
+    #[cfg(not(target_os = "windows"))]
+    let shown = window.show().map_err(|e| e.to_string());
+    if let Err(e) = shown {
         log::error!("toast gösterilemedi: {e}");
     }
     position(app);

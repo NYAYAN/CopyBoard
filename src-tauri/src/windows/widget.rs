@@ -268,6 +268,10 @@ pub fn create(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
     // Ölçek pencereyi büyütmüyor, İÇERİĞİ büyütüyor.
     let _ = window.set_zoom(s);
 
+    // Yakalamadan hemen önce gizleniyor; solarak giderse hayaleti görüntüye giriyor.
+    #[cfg(target_os = "windows")]
+    crate::platform::windows::disable_transitions(&window);
+
     // Electron widget'ı `showInactive()` ile gösteriyordu: yüzen bir araç, kullanıcının
     // yazdığı yerden odağı ÇALMAMALI. `set_focus()` çağırmamak yetmiyor: macOS'ta
     // `show()` zaten `makeKeyAndOrderFront`, Windows'ta aktive eden bir `ShowWindow`
@@ -701,6 +705,8 @@ pub fn handle_display_change(app: &tauri::AppHandle) {
             }
             let inner = h.clone();
             let _ = h.run_on_main_thread(move || {
+                #[cfg(target_os = "windows")]
+                super::capture_pool::refresh(&inner);
                 if inner.get_webview_window(LABEL).is_none() {
                     return;
                 }

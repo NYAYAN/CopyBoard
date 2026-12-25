@@ -39,6 +39,16 @@ fn visible(app: &tauri::AppHandle, label: &str) -> Option<bool> {
     app.get_webview_window(label).map(|w| w.is_visible().unwrap_or(false))
 }
 
+/// Ekranda kalan yakalama overlay'leri. Windows'ta pencereler oturumlar arasında gizli
+/// yaşıyor (bkz. `windows::capture_pool`), orada ölçüt görünürlük.
+fn open_overlays(app: &tauri::AppHandle) -> usize {
+    app.webview_windows()
+        .iter()
+        .filter(|(l, _)| l.starts_with(crate::windows::capture::PREFIX))
+        .filter(|(_, w)| !cfg!(target_os = "windows") || w.is_visible().unwrap_or(true))
+        .count()
+}
+
 fn report(ok: bool, what: &str) {
     if ok { log::info!("QA ✓ {what}") } else { log::error!("QA ✗ {what}") }
 }
@@ -175,8 +185,7 @@ pub fn run(app: tauri::AppHandle) {
             check(any_visible, "en az bir overlay görünür (kare teslim edildi, snip_ready geldi)");
             on_main(&app, |h| crate::capture::close_all(h, None));
             sleep(800);
-            let left = app.webview_windows().keys().filter(|l| l.starts_with("capture-")).count();
-            check(left == 0, "overlay'ler kapandı");
+            check(open_overlays(&app) == 0, "overlay'ler kapandı");
             check(visible(&app, "widget") == Some(true), "yakalama sonrası widget geri geldi");
             let capturing = app.state::<AppState>().runtime.lock().unwrap().is_capturing;
             check(!capturing, "is_capturing bayrağı düştü");
@@ -345,7 +354,7 @@ pub fn run(app: tauri::AppHandle) {
 
                     on_main(&app, |h| crate::capture::close_all(h, None));
                     sleep(800);
-                    check(app.webview_windows().keys().filter(|l| l.starts_with("capture-")).count() == 0, "kaydırma overlay'i kapandı");
+                    check(open_overlays(&app) == 0, "kaydırma overlay'i kapandı");
                     check(!app.state::<AppState>().runtime.lock().unwrap().is_capturing, "kaydırma sonrası is_capturing düştü");
                     // Deneme pano kayıtlarını temizle.
                     let ids: Vec<String> = {
@@ -439,7 +448,7 @@ pub fn run(app: tauri::AppHandle) {
                     }
                     on_main(&app, |h| crate::capture::close_all(h, None));
                     sleep(800);
-                    check(app.webview_windows().keys().filter(|l| l.starts_with("capture-")).count() == 0, "kaydedici overlay'i kapandı");
+                    check(open_overlays(&app) == 0, "kaydedici overlay'i kapandı");
                 }
             }
 

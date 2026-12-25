@@ -28,6 +28,28 @@ const HEIGHT: f64 = 550.0;
 const MARGIN_RIGHT: f64 = 380.0;
 const MARGIN_BOTTOM: f64 = 560.0;
 
+/// Açılışın kurduğu İLK pencere.
+///
+/// Güncellemeden hemen sonra eski sürümün tarayıcı süreci daha kapanmamış olabilir. WebView2
+/// aynı veri dizininde farklı argümanla (bkz. `windows::BROWSER_ARGS`) ikinci süreç açmıyor,
+/// kurulum hata veriyor; tek denemede uygulama güncellemeden sonra hiç açılmazdı.
+pub fn create_at_startup(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::time::Duration;
+        const OLD_BROWSER_EXIT: Duration = Duration::from_secs(60);
+        let started = Instant::now();
+        while started.elapsed() < OLD_BROWSER_EXIT {
+            match create(app) {
+                Ok(window) => return Ok(window),
+                Err(e) => log::warn!("{e} — yeniden denenecek"),
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    create(app)
+}
+
 pub fn create(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
     let window = super::build(
         app,

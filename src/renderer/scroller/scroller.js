@@ -255,7 +255,9 @@ function paintScreen() {
     if (!screenBitmap) return false;
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(screenBitmap, 0, 0, canvas.width, canvas.height);
+    // Raw pixels are written, never drawn as an image (see onCaptureScreen in api-tauri.js).
+    if (screenBitmap instanceof ImageData) ctx.putImageData(screenBitmap, 0, 0);
+    else ctx.drawImage(screenBitmap, 0, 0, canvas.width, canvas.height);
     return true;
 }
 
@@ -358,8 +360,13 @@ window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, ca
         window.api.retryCapture();
     };
 
-    if (imageData && imageData.byteLength) {
-        createImageBitmap(new Blob([imageData], { type: 'image/png' })).then((bmp) => {
+    // Uncompressed pixels (Tauri on Windows) or a binary PNG buffer.
+    const rawPixels = imageData instanceof ImageData;
+    if (rawPixels || (imageData && imageData.byteLength)) {
+        const decoded = rawPixels
+            ? Promise.resolve(imageData)
+            : createImageBitmap(new Blob([imageData], { type: 'image/png' }));
+        decoded.then((bmp) => {
             screenBitmap = bmp;
             paintScreen();
             finish();

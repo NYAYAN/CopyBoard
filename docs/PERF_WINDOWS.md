@@ -36,9 +36,38 @@ Eski: kurulu Electron v2 (`C:\Program Files\CopyBoard`, Electron 39) ve aynı s�
 - **PNG boyutu**: Tauri'nin PNG'si daha büyük (803 KB ↔ 313 KB): `png` kasası hızlı sıkıştırma
   düzeyinde, Electron `toPNG` daha sıkı sıkıştırıyor. Kare yalnız overlay'e IPC ile gidiyor,
   diske bu hâliyle yazılmıyor; hız tercih edildi.
-- **Sonraki adım (isteğe bağlı)**: Tauri'de yakalama iş parçacığı overlay pencereleri
-  oluşturulduktan SONRA başlıyor; yakalama 33 ms sürerken teslim +120 ms'de. Yakalamayı pencere
-  oluşturmadan önce başlatmak uçtan ucayı ~100 ms'ye indirebilir.
+- Overlay'in her basışta yeniden kurulması 2026-12-24'te kalktı; uçtan uca süre yarıya indi
+  (aşağıdaki bölüm).
+
+## 2026-12-24: açılış takılması ve kısayollar
+
+Yukarıdaki 169–199 ms BOŞ makinede ölçülmüştü. Makine çalışırken (derleme, virüs taraması) aynı
+açılış saniyelere, bazen dakikalara çıkıyordu; kullanıcı bunu "kısayollar çalışmıyor" diye bildirdi
+(CHECKLIST A21).
+
+| Ölçüm (debug, makine kullanılırken) | Eski davranış | Yeni | Yöntem |
+|---|---|---|---|
+| Kısayol → görüntü ekranda boyandı | 23,9 ve 37,8 sn'lik açılışlar (kullanıcının günlüğü) | **73–123 ms**, medyan ~90 | gerçek tuş, 10 basış, `PERF snip-painted` |
+| Overlay hazır (gösterilmeden) | 108–210 ms, beşincisi 4,3 sn, altıncısı 12 sn'de gelmedi | medyan **85 ms**, en uzun 128 | `--overlay-bench=14,350` |
+| Basışın ana thread'i tuttuğu süre | webview kurulumu kadar (medyan 356 ms, en uzun 7,5 sn) | **0–4 ms** | aynı |
+| Açılıştan ön kurulumun sonuna | 17–40+ sn (`--disable-renderer-backgrounding` olmadan) | **1,9–2,1 sn**, 16 iş parçacıklı yük altında da | günlük damgaları |
+| Overlay'in sayfası asılırsa | 8 sn sonra "alınamadı" | **~2,5 sn**'de seçim ekranı (pencere oturum içinde yenileniyor) | sayfası bilerek kilitlenen production kopyası, beş kip (CHECKLIST A27) |
+
+Kare artık sıkıştırılmıyor. PNG'nin süresi ekrandaki görüntüye bağlı: düz masaüstünde ~50 ms,
+fotoğraf ya da video varken ~280 ms (1920×1200). Ham kare (9 MB) WebView2'nin özel protokolünden
+~110 ms'de geçtiği için kazancı geri alıyordu; paylaşılan bellekle (`PostSharedBufferToScript`)
+karenin hazır olmasından ekranda boyanmasına medyan 20 ms.
+
+**Bellek.** Hazır bekleyen iki sayfa (seçim ekranı, hızlı yapıştır) boşta ~90 MB ekliyor: Private
+217 → 309 MB (debug, 12. saniye). Kalıcı süreçte bir tuzak daha var: kare tuvale `drawImage` ile
+çizilince Chromium onu ekran kartı önbelleğinde tutuyor ve her kare yeni bir görüntü sayılıyor.
+Yakalama başına ~9 MB birikiyor, ~40 yakalamada +260 MB'da duruyordu; sayfayı yenilemek, tuvali
+küçültmek ya da `ImageBitmap.close()` geri aldırmıyor. `putImageData` ile düz: 25 yakalamada
+173 → 198 MB. (Eski akışta pencereyle birlikte süreç de gittiği için görünmüyordu.) Ölçmek için:
+`--overlay-bench=40,150` koşarken `--type=gpu-process` sürecinin Private değerini izlemek.
+
+Ölçerken: ekran KAPALIYKEN DWM saniyede ~4 kare birleştiriyor ve tek `BitBlt` ~300 ms bekliyor.
+Uzaktan ya da kilitliyken alınan yakalama süreleri bir şey söylemiyor.
 
 ## Yöntem notları / tuzaklar
 

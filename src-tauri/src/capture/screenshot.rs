@@ -26,11 +26,17 @@ use crate::geom::MonitorInfo;
 const ATTEMPTS: usize = 3;
 const RETRY_DELAY: Duration = Duration::from_millis(120);
 
+/// Kare sayfaya sıkıştırılmadan mı gidiyor?
+///
+/// Windows'ta evet (KARAR S3-b'nin 2026-12-24 güncellemesi). PNG'nin süresi ekrandaki
+/// GÖRÜNTÜYE bağlı: düz bir masaüstünde ~30 ms, fotoğraf ya da video varken ~250 ms, ve
+/// overlay tam o kadar geç açılıyordu. Kare diske değil sayfaya gidiyor; küçük olmasının
+/// değeri yok. macOS'ta ölçülmedi, orada PNG duruyor.
+pub const RAW: bool = cfg!(target_os = "windows");
+
 pub struct Frame {
-    /// PNG baytları. Renderer bunu `createImageBitmap(new Blob([...], 'image/png'))`
-    /// ile çözüyor — ham RGBA'ya geçmek `snipper.js`'i değiştirmeyi gerektirirdi ve
-    /// tek karede PNG hem daha az IPC hem yeterince hızlı (bkz. KARAR S3-b).
-    pub png: Vec<u8>,
+    /// Ham RGBA ([`RAW`]) ya da PNG. Sayfa hangisi olduğunu `CaptureMeta::raw`dan biliyor.
+    pub bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
 }
@@ -103,6 +109,10 @@ fn try_capture(target: &MonitorInfo, index: usize) -> Option<Frame> {
         return None; // neredeyse tamamen siyah — ısınmamış kare
     }
 
+    if RAW {
+        return Some(Frame { bytes: image.into_raw(), width: w, height: h });
+    }
+
     let mut png = Vec::with_capacity((w * h / 8) as usize);
     {
         use image::ImageEncoder;
@@ -111,5 +121,5 @@ fn try_capture(target: &MonitorInfo, index: usize) -> Option<Frame> {
             .ok()?;
     }
 
-    Some(Frame { png, width: w, height: h })
+    Some(Frame { bytes: png, width: w, height: h })
 }

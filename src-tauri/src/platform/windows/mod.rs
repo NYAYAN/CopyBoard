@@ -12,10 +12,11 @@ pub mod taskbar;
 pub mod theme;
 
 use windows::core::BOOL;
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE,
 };
 
 /// Ortak kabuk iletişim kutularının (Aç/Kaydet) pencere sınıfı.
@@ -104,16 +105,48 @@ pub fn set_topmost(window: &tauri::WebviewWindow) -> Result<(), String> {
 /// gösterildikten ~1 sn sonra hit-test ilk geçirgenlik değişimini yaptığında pencere
 /// SESSİZCE KAYBOLUYORDU (2026-09-02'de Win32 `IsWindowVisible` ile doğrulandı).
 ///
-/// Çözüm tao'nun kendi yolundan geçmek: `WS_EX_NOACTIVATE` bayrağını geçici olarak
-/// aç, `show()` çağır (tao `SW_SHOW` gönderir ama NOACTIVATE varken pencere aktive
-/// olmaz), sonra bayrağı geri al. tao'nun `apply_diff`i önce `ShowWindow`, sonra
-/// stilleri uyguladığı için üçüncü adım da odak çalmıyor.
+/// Çözüm tao'nun kendi yolundan geçmek: `show()`.
+///
+/// ## `WS_EX_NOACTIVATE` YETMİYOR — ölçüldü (2026-12-24)
+///
+/// tao `SW_SHOW` gönderiyor ve o an önde BİZİM bir penceremiz varsa Windows, NOACTIVATE
+/// taşıyan pencereyi bile etkinleştiriyor. Sahadaki karşılığı: seçim açıkken kısayola
+/// yeniden basınca çıkan "İşlem devam ediyor..." bildirimi klavyeyi overlay'den alıyor,
+/// overlay Esc'e sağır kalıyordu ("kısayol tutukluk yapıyor"). Etkinleştirme artık yalnız
+/// bu gösterim sürerken, yalnız bu thread'de reddediliyor; pencereye sonradan tıklamak ya
+/// da `set_focus` çağırmak eskisi gibi odak veriyor (widget'ın arama kutusu klavye istiyor).
 pub fn show_inactive(window: &tauri::WebviewWindow) -> Result<(), String> {
-    window.set_focusable(false).map_err(|e| e.to_string())?;
-    let shown = window.show().map_err(|e| e.to_string());
-    // Odaklanabilirliği HER durumda geri ver: widget'ın arama kutusu klavye istiyor.
-    let _ = window.set_focusable(true);
-    shown
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, HCBT_ACTIVATE, WH_CBT,
+    };
+
+    unsafe extern "system" fn refuse_activation(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == HCBT_ACTIVATE as i32 {
+            return LRESULT(1);
+        }
+        unsafe { CallNextHookEx(None, code, w, l) }
+    }
+
+    let w = window.clone();
+    window
+        .run_on_main_thread(move || {
+            // SAFETY: kanca yalnız bu thread'e takılıyor ve aynı blokta sökülüyor.
+            let hook = unsafe {
+                SetWindowsHookExW(WH_CBT, Some(refuse_activation), None, GetCurrentThreadId())
+            };
+            if let Err(e) = &hook {
+                log::warn!("{}: odaksız gösterim kancası takılamadı: {e}", w.label());
+            }
+            // Ana thread'deyiz: `show()` kuyruğa girmeden burada tamamlanıyor.
+            if let Err(e) = w.show() {
+                log::warn!("{}: gösterilemedi: {e}", w.label());
+            }
+            if let Ok(hook) = hook {
+                let _ = unsafe { UnhookWindowsHookEx(hook) };
+            }
+        })
+        .map_err(|e| e.to_string())
 }
 
 /// Electron `moveTop()`: topmost bandın en önüne, odağa dokunmadan.
@@ -132,5 +165,93 @@ pub fn order_front(window: &tauri::WebviewWindow) -> Result<(), String> {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )
         .map_err(|e| e.to_string())
+    }
+}
+
+/// Bir pencerenin göster/gizle animasyonunu kapatır.
+///
+/// tao "çerçevesiz" pencereye de `WS_CAPTION` veriyor (`WindowFlags::to_window_styles`),
+/// yani DWM onu sıradan bir pencere sayıp gösterirken büyütüp belirginleştiriyor,
+/// gizlerken solduruyor. Tam ekran overlay'de bu bir takılma gibi görünüyor; widget'ta
+/// ise solan hayalet, hemen ardından alınan ekran görüntüsüne giriyor.
+pub fn disable_transitions(window: &tauri::WebviewWindow) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let Ok(hwnd) = hwnd_of(window) else { return };
+    let on = BOOL(1);
+    // SAFETY: canlı HWND; öznitelik BOOL bekliyor, boyut birlikte veriliyor.
+    let set = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &on as *const BOOL as *const core::ffi::c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        )
+    };
+    if let Err(e) = set {
+        log::debug!("{}: pencere animasyonu kapatılamadı: {e}", window.label());
+    }
+}
+
+/// Az önceki pencere değişikliği ekrana yansıyana dek bekler.
+///
+/// `ShowWindow(SW_HIDE)` hemen dönüyor ama DWM pencereyi ancak sonraki birleştirmede
+/// siliyor. İki tur: ilki sürmekte olan birleştirmenin bitişi olabilir.
+pub fn wait_for_composition() {
+    for _ in 0..2 {
+        // SAFETY: parametresiz; birleştirme kapalıysa (uzak oturum) hata döner, beklemez.
+        if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() {
+            return;
+        }
+    }
+}
+
+/// Baytları sayfaya PAYLAŞILAN BELLEKLE verir; sayfa `chrome.webview`in
+/// `sharedbufferreceived` olayını alıyor. Ana thread'den çağrılmalı.
+///
+/// WebView2 111'den eskiyse arayüz yok ve hata dönüyor; çağıranın başka yolu olmalı.
+pub fn share_with_page(
+    webview: &tauri::webview::PlatformWebview,
+    bytes: &[u8],
+) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment12, ICoreWebView2_17, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+    };
+    use windows::core::{w, Interface};
+    // SAFETY: tampon tam bu boyda ayrılıyor, kopya onu aşmıyor. `Close` yalnız bizim
+    // ucumuzu bırakıyor; bellek sayfa da `releaseBuffer` deyince gidiyor.
+    unsafe {
+        let environment: ICoreWebView2Environment12 = webview.environment().cast()?;
+        let page: ICoreWebView2_17 = webview.controller().CoreWebView2()?.cast()?;
+        let buffer = environment.CreateSharedBuffer(bytes.len() as u64)?;
+        let mut memory = std::ptr::null_mut();
+        buffer.Buffer(&mut memory)?;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), memory, bytes.len());
+        page.PostSharedBufferToScript(&buffer, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, w!("{}"))?;
+        buffer.Close()
+    }
+}
+
+/// Pencere girdi alabiliyor mu? Yerli bir panel (Kaydet/Aç) açıkken sahibi DEVRE DIŞI.
+pub fn is_enabled(window: &tauri::WebviewWindow) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    // SAFETY: saf sorgu.
+    hwnd_of(window).map(|h| unsafe { IsWindowEnabled(h) }.as_bool()).unwrap_or(true)
+}
+
+/// Ön planda verilen pencerelerden biri varsa, ön planı `target`e bırakır.
+///
+/// Etkin pencere gizlenince Windows sıradakini Z düzeninden seçiyor; o, kullanıcının
+/// yazdığı pencere olmak zorunda değil (her zaman üstte duran bir araç araya giriyor).
+pub fn hand_foreground_over(from: &[tauri::WebviewWindow], target: isize) {
+    let hwnd = HWND(target as *mut core::ffi::c_void);
+    // SAFETY: `target` bu arada kapanmış olabilir; önce soruluyor, sonuç yalnız bir bool.
+    unsafe {
+        let front = GetForegroundWindow();
+        if !from.iter().any(|w| hwnd_of(w).is_ok_and(|h| h == front)) {
+            return; // kullanıcı bu arada başka bir pencereye geçti
+        }
+        if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+            let _ = SetForegroundWindow(hwnd);
+        }
     }
 }

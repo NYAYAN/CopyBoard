@@ -15,6 +15,8 @@
 //! olarak bırakıyor. `api-tauri.js` bunu okuyup `window.api.i18n` / `.theme` diye sunuyor.
 
 pub mod capture;
+#[cfg(target_os = "windows")]
+pub mod capture_pool;
 pub mod hit_test;
 pub mod main_window;
 pub mod quickpaste;
@@ -111,6 +113,53 @@ pub fn boot_script(app: &tauri::AppHandle, os_is_dark: bool) -> String {
     )
 }
 
+/// WebView2'nin tarayıcı sürecine giden argümanlar: wry'nin varsayılanları (argüman verilince
+/// wry onları kendisi eklemiyor) ve gizli sayfayı yavaşlatmayı kapatan son bayrak.
+///
+/// ## Son bayrak neden gerekli — ölçüldü (2026-12-24)
+///
+/// Chromium görünmeyen sayfanın sürecini "boşta" önceliğine düşürüyor, Windows da o
+/// önceliği melez işlemcide yalnız VERİMLİLİK çekirdeklerine veriyor. Bir derleme ya da
+/// virüs taraması o çekirdekleri doldurunca süreç dakikalarca sıra alamıyor. Pencerelerimiz
+/// gizli kuruluyor ve kuruluş ana thread'i bekletiyor; o sırada basılan her kısayol ölü
+/// görünüyordu. Aynı makinede açılıştan ön kurulumun sonuna: bayraksız 17–40+ sn (ana
+/// thread 2–6 kez 3 sn'den uzun kilitli), bayrakla 1,9–2,1 sn ve hiç kilitlenme yok.
+///
+/// Bütün webview'lar AYNI argümanları taşımalı: aynı veri dizininde ikinci bir takım
+/// argümanı WebView2 reddediyor. O yüzden pencere tarifinde değil, burada.
+#[cfg(target_os = "windows")]
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --autoplay-policy=no-user-gesture-required --disable-renderer-backgrounding";
+
+/// Açık bir pencerenin WebView2 ortamı; yeni pencere onu paylaşsın diye.
+///
+/// wry, söylenmezse her pencere için ortamı baştan kuruyor. O çağrı WebView2'nin DLL'inde
+/// süreç bilgisi sorguluyor ve ana thread'i bekletebiliyor: 18 açılışın birinde 7 sn sürdü
+/// (`CreateWebViewEnvironmentWithOptionsInternal` → `QueryFullProcessImageNameW`).
+/// Paylaşmak güvenli, çünkü ortamı belirleyen her şey zaten ortak: veri dizini ve
+/// [`BROWSER_ARGS`].
+///
+/// Ana thread'den çağrılınca cevap hemen geliyor. Başka thread'den ana thread meşgulse
+/// beklemeye değmez; `None` eski davranış demek.
+#[cfg(target_os = "windows")]
+fn open_environment(
+    app: &tauri::AppHandle,
+) -> Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment> {
+    struct Handoff<T>(T);
+    // SAFETY: nesne ana thread'de alınıp yine orada kullanılıyor (`WebviewWindowBuilder`
+    // kurulumu oraya devrediyor); aradaki thread onu yalnız taşıyor.
+    unsafe impl<T> Send for Handoff<T> {}
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let window = app.webview_windows().into_values().next()?;
+    window
+        .with_webview(move |webview| {
+            let _ = tx.send(Handoff(webview.environment()));
+        })
+        .ok()?;
+    rx.recv_timeout(std::time::Duration::from_millis(500)).ok().map(|env| env.0)
+}
+
 /// Tarifi gerçek bir pencereye çevirir. Bayrak sonrası ayarlar (seviye, vibrancy,
 /// Space davranışı) pencere kurulduktan SONRA uygulanır — hepsi AppKit'e dokunuyor
 /// ve `platform::macos` bunları ana thread'e yönlendiriyor.
@@ -149,6 +198,20 @@ pub fn build(app: &tauri::AppHandle, spec: WindowSpec) -> Result<WebviewWindow, 
 
     if spec.always_on_top {
         b = b.always_on_top(true);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        b = b.additional_browser_args(BROWSER_ARGS);
+        if let Some(environment) = open_environment(app) {
+            b = b.with_environment(environment);
+        }
+        // Gizli kurulan pencere odak istemesin. Varsayılan `focused(true)`, WebView2
+        // kurulur kurulmaz odağı ona taşıyor; ön kurulum (`capture_pool::prewarm`) açılışta
+        // ekranda duran ana pencerenin odağını alır, o da odağı gidince kendini gizlerdi.
+        // Gösterilip odaklanan pencere odağı `WM_SETFOCUS` ile zaten sayfasına veriyor.
+        if !spec.visible {
+            b = b.focused(false);
+        }
     }
     if let Some((r, g, bl, a)) = spec.background {
         b = b.background_color(tauri::window::Color(r, g, bl, a));

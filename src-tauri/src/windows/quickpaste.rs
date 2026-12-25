@@ -98,7 +98,11 @@ pub fn ready(app: &tauri::AppHandle) {
 pub fn show(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
 
-    // Sıra: önce göster, sonra konumlandır (BULGU F1-a).
+    // Sıra: önce göster, sonra konumlandır (BULGU F1-a). Seçici odak ALMAMALI: yapıştırma
+    // kullanıcının yazdığı alana gidiyor.
+    #[cfg(target_os = "windows")]
+    let _ = crate::platform::show_inactive(&window);
+    #[cfg(not(target_os = "windows"))]
     let _ = window.show();
     position(app, &window);
     let _ = crate::platform::set_window_level(&window, WindowLevel::ScreenSaver);

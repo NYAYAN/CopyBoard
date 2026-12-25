@@ -23,6 +23,8 @@ pub mod platform;
 pub mod qa;
 #[cfg(debug_assertions)]
 pub mod qa_capture;
+#[cfg(all(debug_assertions, target_os = "windows"))]
+mod qa_overlay;
 pub mod shortcuts;
 pub mod state;
 pub mod store;
@@ -140,6 +142,7 @@ pub fn run() {
             commands::shortcuts::set_shortcut,
             commands::shortcuts::set_shortcut_enabled,
             capture::take_capture_frame,
+            capture::share_capture_frame,
             capture::capture_retry,
             capture::snip_ready,
             capture::capture_claim_monitor,
@@ -242,7 +245,7 @@ pub fn run() {
             // Dock simgesi yok: CopyBoard bir tepsi uygulaması.
             platform::hide_dock(&handle);
 
-            main_window::create(&handle)?;
+            main_window::create_at_startup(&handle)?;
             tray::init(&handle)?;
             #[cfg(target_os = "windows")]
             {
@@ -271,6 +274,11 @@ pub fn run() {
             windows::widget::start_display_watcher(&handle);
 
             // Hızlı yapıştır seçicisini ÖNCEDEN kur (gizli) ki ilk kısayol anında açsın.
+            // Windows'ta her webview kurulumu ana thread'i tutuyor: seçici, yakalama
+            // overlay'i ve bildirim açılış bittikten sonra, aralıklı kuruluyor.
+            #[cfg(target_os = "windows")]
+            windows::capture_pool::prewarm(&handle);
+            #[cfg(not(target_os = "windows"))]
             if let Err(e) = windows::quickpaste::create(&handle) {
                 log::error!("hızlı yapıştır önceden kurulamadı: {e}");
             }
@@ -636,7 +644,12 @@ pub fn run() {
                     };
                     match monitors.get(idx).and_then(|m| capture::screenshot::capture_monitor(m, 0)) {
                         Some(f) => {
-                            let _ = std::fs::write(&out, &f.png);
+                            let _ = if capture::screenshot::RAW {
+                                image::save_buffer(&out, &f.bytes, f.width, f.height, image::ExtendedColorType::Rgba8)
+                                    .map_err(std::io::Error::other)
+                            } else {
+                                std::fs::write(&out, &f.bytes)
+                            };
                             println!("SHOT_SAVE: {}x{} -> {}", f.width, f.height, out.display());
                         }
                         None => println!("SHOT_SAVE: yakalanamadı"),
@@ -939,8 +952,8 @@ pub fn run() {
                 });
             }
 
-            // Ölçüm: `--shot-test` birincil monitörü 12 kez yakalar (xcap + PNG), medyanı
-            // yazar ve çıkar. Release'te de çalışır — Electron'un desktopCapturer.getSources
+            // Ölçüm: `--shot-test` birincil monitörü 12 kez yakalar (xcap; macOS'ta + PNG),
+            // medyanı yazar ve çıkar. Release'te de çalışır — Electron'un desktopCapturer.getSources
             // + toPNG yoluyla aynı işi karşılaştırmak için (bkz. docs/PERF_WINDOWS.md).
             if std::env::args().any(|a| a == "--shot-test") {
                 let h = handle.clone();
@@ -958,7 +971,7 @@ pub fn run() {
                         let t = std::time::Instant::now();
                         if let Some(f) = capture::screenshot::capture_monitor(&m, 0) {
                             times.push(t.elapsed().as_secs_f64() * 1000.0);
-                            bytes = f.png.len();
+                            bytes = f.bytes.len();
                             dims = (f.width, f.height);
                         }
                     }
@@ -966,8 +979,8 @@ pub fn run() {
                     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     let med = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
                     println!(
-                        "SHOT_TEST {}x{}: yakalama+PNG medyan {:.1} ms (ilk {:.1}), PNG {} KB",
-                        dims.0, dims.1, med, times.first().copied().unwrap_or(0.0), bytes / 1024
+                        "SHOT_TEST {}x{}: yakalama{} medyan {:.1} ms (ilk {:.1}), {} KB",
+                        dims.0, dims.1, if capture::screenshot::RAW { "" } else { "+PNG" }, med, times.first().copied().unwrap_or(0.0), bytes / 1024
                     );
                     println!("  turlar (ms): {}", times.iter().map(|t| format!("{t:.0}")).collect::<Vec<_>>().join(", "));
                     h.exit(0);
@@ -1081,6 +1094,12 @@ pub fn run() {
                         }
                     });
                 });
+            }
+
+            // Ölçüm: yakalama oturumunu göstermeden art arda koşturur (bkz. `qa_overlay`).
+            #[cfg(all(debug_assertions, target_os = "windows"))]
+            if let Some(spec) = std::env::args().find_map(|a| a.strip_prefix("--overlay-bench=").map(str::to_string)) {
+                qa_overlay::bench(&handle, &spec);
             }
 
             // Geliştirme kolaylığı: `--capture=draw` ile yakalamayı elle tetikle.

@@ -6,6 +6,9 @@
 //! Tam ekran boyutu monitörün TAMAMI, çalışma alanı değil: menü çubuğu ve Dock da
 //! karartmanın altında kalmalı, yoksa hem gerçek çubuk hem de yakalanan görüntüdeki
 //! çubuk aynı anda görünür.
+//!
+//! macOS'ta pencere oturumla doğup oturumla ölüyor ([`create`]). Windows'ta bir kez
+//! kurulup saklanıyor (bkz. `windows::capture_pool`); burada ortak tarif duruyor.
 
 use crate::geom::MonitorInfo;
 use crate::platform::WindowLevel;
@@ -19,7 +22,7 @@ pub fn label_for(index: usize) -> String {
 
 /// Kip → hangi HTML. `color`, `snipper`'ı saf bir renk seçici olarak yeniden kullanıyor
 /// (karartma yok, seçim yok, araç çubuğu yok — tıkla ve o pikselin hex'i panoya gitsin).
-fn url_for(mode: &str) -> &'static str {
+pub(super) fn url_for(mode: &str) -> &'static str {
     match mode {
         "ocr" => "ocr/ocr.html",
         "video" => "recorder/recorder.html",
@@ -28,6 +31,54 @@ fn url_for(mode: &str) -> &'static str {
     }
 }
 
+/// Video kaydı ve kaydırmalı yakalama CANLI masaüstünü okuyor; overlay'in seçim çerçevesi,
+/// araç çubuğu ve HUD'ı aksi hâlde sonuca film olurdu. Kullanıcıya görünür kalırken her
+/// türlü ekran yakalamadan dışlanıyor.
+pub(super) fn is_content_protected(mode: &str) -> bool {
+    matches!(mode, "video" | "scroll")
+}
+
+/// Pencerenin kendisi: yerleştirilmemiş, oturuma yazılmamış.
+pub(super) fn build_window(
+    app: &tauri::AppHandle,
+    label: &'static str,
+    url: &'static str,
+    monitor: &MonitorInfo,
+    content_protected: bool,
+) -> Result<tauri::WebviewWindow, String> {
+    super::build(
+        app,
+        super::WindowSpec {
+            label,
+            url,
+            width: monitor.width,
+            height: monitor.height,
+            transparent: true,
+            decorations: false,
+            resizable: false,
+            shadow: false,
+            skip_taskbar: true,
+            focusable: true,
+            always_on_top: true,
+            level: Some(WindowLevel::PopUpMenu),
+            all_spaces: true,
+            // Kurulumda veriliyor, yakalama başlarken değil — arada bir karenin
+            // overlay'i yakalayabileceği bir pencere kalmasın.
+            content_protected,
+            background: Some((0, 0, 0, 0)),
+            visible: false,
+            // Kayıt ve kaydırmalı yakalama sürerken overlay araç çubuğu dışında geçirgen;
+            // kullanıcı alttaki uygulamaya tıklayınca CopyBoard etkinliğini kaybediyor.
+            // Kapalıyken AppKit, etkin olmayan pencereye ilk tıkı pencereyi etkinleştirmeye
+            // harcıyor ve sayfaya iletmiyordu: kullanıcı "Durdur'a iki kez basınca duruyor"
+            // diyordu (`--qa-capture=recstop`).
+            accept_first_mouse: true,
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn create(
     app: &tauri::AppHandle,
     mode: &str,
@@ -59,39 +110,7 @@ pub fn create(
     // sayısıyla sınırlı ve oturum boyunca yeniden kullanılıyor.
     let leaked: &'static str = Box::leak(label.clone().into_boxed_str());
 
-    let window = super::build(
-        app,
-        super::WindowSpec {
-            label: leaked,
-            url: url_for(mode),
-            width: monitor.width,
-            height: monitor.height,
-            transparent: true,
-            decorations: false,
-            resizable: false,
-            shadow: false,
-            skip_taskbar: true,
-            focusable: true,
-            always_on_top: true,
-            level: Some(WindowLevel::PopUpMenu),
-            all_spaces: true,
-            // Video kaydı ve kaydırmalı yakalama CANLI masaüstünü okuyor; bu overlay'in
-            // seçim çerçevesi, araç çubuğu ve HUD'ı aksi hâlde sonuca film olurdu.
-            // Kullanıcıya görünür kalırken her türlü ekran yakalamadan dışlanıyor.
-            // Kurulumda veriliyor, yakalama başlarken değil — arada bir karenin
-            // overlay'i yakalayabileceği bir pencere kalmasın.
-            content_protected: matches!(mode, "video" | "scroll"),
-            background: Some((0, 0, 0, 0)),
-            visible: false,
-            // Kayıt ve kaydırmalı yakalama sürerken overlay araç çubuğu dışında geçirgen;
-            // kullanıcı alttaki uygulamaya tıklayınca CopyBoard etkinliğini kaybediyor.
-            // Kapalıyken AppKit, etkin olmayan pencereye ilk tıkı pencereyi etkinleştirmeye
-            // harcıyor ve sayfaya iletmiyordu: kullanıcı "Durdur'a iki kez basınca duruyor"
-            // diyordu (`--qa-capture=recstop`).
-            accept_first_mouse: true,
-            ..Default::default()
-        },
-    )?;
+    let window = build_window(app, leaked, url_for(mode), monitor, is_content_protected(mode))?;
 
     // Monitörün TAM alanına yerleştir (çalışma alanı değil) — hedef monitörün KENDİ
     // ölçeğiyle, fiziksel piksel cinsinden (karışık DPI, bkz. geom::physical_rect).

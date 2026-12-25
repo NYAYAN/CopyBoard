@@ -449,6 +449,13 @@ Bu boru hattında hiçbir yere kodlama koymayın.
 | Kaydırmalı yakalama akışı | 15 kare/sn | **ham RGBA** | Encode 39 ms; 66 ms'lik bütçenin %60'ı. Sıkıştırmak kare hızını düşürüyor. |
 | Ekran alıntısı / OCR / renk (tek kare) | bir kez | **PNG** | Encode 34 ms, bir defa, göze görünmez. IPC'de 32 MB yerine 3,6 MB taşıyor — PNG burada hem daha hızlı hem daha hafif. |
 
+> **Güncelleme (2026-12-24, yalnız Windows): tek karede de ham RGBA.** "Encode 34 ms" düz bir
+> masaüstü içindi; ekranda fotoğraf ya da video varken aynı iş ~280 ms ve overlay o kadar geç
+> açılıyordu. Kare köprüden değil WebView2'nin paylaşılan belleğinden geçiyor
+> (`capture::share_capture_frame`), yani büyük olması bir şeye mal olmuyor. Sayfa onu tuvale
+> `putImageData` ile yazıyor, `drawImage` ile DEĞİL (sebebi `PERF_WINDOWS.md`, bellek).
+> macOS'ta ölçülmedi, orada PNG duruyor (`screenshot::RAW`).
+
 Tek karede PNG'nin ikinci bir kazancı: `snipper.js` görüntüyü zaten
 `createImageBitmap(new Blob([data], { type: 'image/png' }))` ile çözüyor. PNG göndermek,
 o dosyaya hiç dokunmamak demek.

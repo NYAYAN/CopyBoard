@@ -81,7 +81,9 @@ function paintScreen() {
     if (!screenBitmap) return false;
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(screenBitmap, 0, 0, canvas.width, canvas.height);
+    // Raw pixels are written, never drawn as an image (see onCaptureScreen in api-tauri.js).
+    if (screenBitmap instanceof ImageData) ctx.putImageData(screenBitmap, 0, 0);
+    else ctx.drawImage(screenBitmap, 0, 0, canvas.width, canvas.height);
     screenPainted = true;
     return true;
 }
@@ -279,9 +281,14 @@ window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, ca
         window.api.retryCapture();
     };
 
-    // Binary PNG buffer from main — decode via ImageBitmap (no base64/string round-trip).
-    if (imageData && imageData.byteLength) {
-        createImageBitmap(new Blob([imageData], { type: 'image/png' })).then((bmp) => {
+    // From main: uncompressed pixels (Tauri on Windows) or a binary PNG buffer, decoded via
+    // ImageBitmap (no base64/string round-trip).
+    const rawPixels = imageData instanceof ImageData;
+    if (rawPixels || (imageData && imageData.byteLength)) {
+        const decoded = rawPixels
+            ? Promise.resolve(imageData)
+            : createImageBitmap(new Blob([imageData], { type: 'image/png' }));
+        decoded.then((bmp) => {
             // Draw at native resolution — pixel-perfect like Snipping Tool. The bitmap is
             // kept (not closed) so resizeCanvas/getFinalImage can repaint from it.
             screenBitmap = bmp;

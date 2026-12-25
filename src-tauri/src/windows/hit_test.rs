@@ -114,6 +114,15 @@ pub fn clear(app: &tauri::AppHandle, label: &str) {
     app.state::<Registry>().0.lock().unwrap().remove(label);
 }
 
+/// Pencerenin geçirgenliği buranın DIŞINDA değiştirildi: kanı düşsün ki izleyici bir
+/// sonraki turda gerçek durumu yeniden uygulasın (bkz. [`Entry::applied`]).
+#[cfg(target_os = "windows")]
+pub fn invalidate(app: &tauri::AppHandle, label: &str) {
+    if let Some(e) = app.state::<Registry>().0.lock().unwrap().get_mut(label) {
+        e.applied = None;
+    }
+}
+
 /// Kayıtlı tüm pencereler için imleci yoklayan TEK thread.
 ///
 /// ## Boşta maliyet

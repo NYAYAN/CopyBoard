@@ -16,6 +16,7 @@
 - **Kopyalanamayan ya da kaydedilemeyen resim artık kaybolmuyor.** Disk doluysa ya da panoyu başka bir program tutuyorsa resim Ekran Görüntüleri bölümüne ekleniyor ve bildirim bunu söylüyor.
 - **Bazı kopyalar geçmişe girmiyordu (Windows).** Pano o an başka bir programdaysa kopyaladığınız metin atlanıyordu.
 - **Videolar'da kartlar siyah görünüyordu (Windows).** Küçük resim, süre ve çözünürlük artık geliyor; eski kayıtlarınız da kendiliğinden tamamlanıyor.
+- **Video kaydı kaybolabiliyordu (macOS).** Ekran bir süre hareketsiz kalıp yeniden değişince kayıt, durdururken hata verip kaydedilmiyordu.
 - **Hızlı yapıştır tam ekran uygulamada görünmüyordu (macOS).** Cmd+Shift+V, tam ekran bir uygulamadayken ya da başka bir masaüstündeyken seçiciyi açmıyordu.
 - **Ana pencerenin başlığındaki simge eski kalmıştı.** Güncelleme penceresindeki de düzeldi.
 

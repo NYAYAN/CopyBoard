@@ -20,7 +20,8 @@
 //! `SCStream` görüntü ve sesi AYRI dispatch kuyruklarından teslim ediyor. AVFoundation
 //! farklı `AVAssetWriterInput`lara farklı thread'lerden eklemeye izin veriyor, ama AYNI
 //! input'a eş zamanlı ekleme yapılamaz. Her input kendi `Mutex`i altında; böylece kural
-//! tip düzeyinde garanti altında.
+//! tip düzeyinde garanti altında. Görüntüye bir de durgun ekran zamanlayıcısı yazıyor;
+//! onun izi ([`VideoTrack`]) bütün durumuyla TEK kilitte.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -35,7 +36,7 @@ use objc2_av_foundation::{
     AVVideoMaxKeyFrameIntervalKey, AVVideoProfileLevelH264HighAutoLevel, AVVideoProfileLevelKey,
     AVVideoWidthKey,
 };
-use objc2_core_media::CMSampleBuffer;
+use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::CVPixelBuffer;
 
 // CoreVideo'nun düzlem erişimcileri `objc2-core-video` 0.3.2'de bağlanmamış; C
@@ -156,7 +157,7 @@ unsafe fn copy_plane(
     true
 }
 use objc2::runtime::AnyObject;
-use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSError, NSNumber, NSString, NSURL};
 
 /// Kalite kademesi → hedef bit hızı (bit/sn). Electron'daki değerlerin aynısı.
 ///
@@ -191,9 +192,14 @@ impl Drop for RetainedBuffer {
     }
 }
 
-pub struct AssetWriter {
-    writer: Retained<AVAssetWriter>,
-    video: Mutex<Retained<AVAssetWriterInput>>,
+/// Görüntü izi: adaptör, son kare ve damgası — hepsi TEK kilitte.
+///
+/// Kareler iki thread'den geliyor: gerçekler ScreenCaptureKit'in kuyruğundan
+/// ([`AssetWriter::append_video`]), tekrarlar zamanlayıcıdan ([`AssetWriter::tick_repeat`]).
+/// Üçü ayrı kilitlerdeyken iki yol kilitleri TERS sırayla alıyordu (kilitlenmeye açık) ve
+/// tekrar, damgasını kilidi beklemeden önce hesapladığı için araya giren karenin gerisinde
+/// kalabiliyordu.
+struct VideoTrack {
     /// Kareler örnek tamponu olarak DEĞİL, piksel tamponu olarak veriliyor.
     ///
     /// `appendSampleBuffer` ile ScreenCaptureKit tamponunu doğrudan vermek ilk kareyi
@@ -203,14 +209,21 @@ pub struct AssetWriter {
     /// KENDİSİNDE (ekran yakalamaya özgü biçim tanımı taşıyor). Adaptör yolu yalnız
     /// piksel tamponunu ve zaman damgasını alıyor — Apple'ın ekran kaydı için
     /// belgelediği yol da bu.
-    adaptor: Mutex<Retained<AVAssetWriterInputPixelBufferAdaptor>>,
+    adaptor: Retained<AVAssetWriterInputPixelBufferAdaptor>,
     /// En son yazılan kare — ekran DURDUĞUNDA tekrar edilmek üzere tutuluyor.
     /// Bkz. [`AssetWriter::tick_repeat`].
-    last_frame: Mutex<Option<RetainedBuffer>>,
+    last_frame: Option<RetainedBuffer>,
     /// Son yazılan karenin zaman damgası ve yazıldığı AN. Tekrar edilen karenin
     /// damgası bu ikisinden türüyor: SCK'nın zaman çizgisinde kalmak gerekiyor,
     /// duvar saatine geçmek izleri kaydırırdı.
-    last_pts: Mutex<Option<(objc2_core_media::CMTime, std::time::Instant)>>,
+    last_pts: Option<(CMTime, std::time::Instant)>,
+    /// İz kapatıldı; zamanlayıcının uyanıp son bir kare daha eklemesini engelliyor.
+    finished: bool,
+}
+
+pub struct AssetWriter {
+    writer: Retained<AVAssetWriter>,
+    video: Mutex<VideoTrack>,
     /// TEK ses izi.
     ///
     /// Mikrofon ve sistem sesi ayrı izlere yazmak denendi: dosya bozulmuyordu ama
@@ -410,10 +423,7 @@ impl AssetWriter {
 
             Ok(Self {
                 writer,
-                video: Mutex::new(video),
-                adaptor: Mutex::new(adaptor),
-                last_frame: Mutex::new(None),
-                last_pts: Mutex::new(None),
+                video: Mutex::new(VideoTrack { adaptor, last_frame: None, last_pts: None, finished: false }),
                 audio,
                 session_started: AtomicBool::new(false),
                 video_frames: AtomicU64::new(0),
@@ -441,28 +451,32 @@ impl AssetWriter {
     ///
     /// # Safety
     /// `ptr` geçerli bir `CMSampleBufferRef` olmalı.
-    pub unsafe fn append_video(&self, ptr: *mut std::ffi::c_void, pts: objc2_core_media::CMTime) {
+    pub unsafe fn append_video(&self, ptr: *mut std::ffi::c_void, pts: CMTime) {
         if ptr.is_null() {
             return;
         }
-        let pixels: &CVPixelBuffer = unsafe { &*ptr.cast::<CVPixelBuffer>() };
-
-        // Oturum İLK GÖRÜNTÜ karesinin zaman damgasıyla başlıyor. Ses önce gelirse
-        // atılıyor: `startSession` öncesi ekleme yazıcıyı hata durumuna düşürür.
-        if !self.session_started.swap(true, Ordering::AcqRel) {
-            unsafe { self.writer.startSessionAtSourceTime(pts) };
+        let mut track = self.video.lock().unwrap();
+        if track.finished {
+            return;
         }
 
-        let adaptor = self.adaptor.lock().unwrap();
+        // Oturum İLK GÖRÜNTÜ karesinin zaman damgasıyla başlıyor. Ses önce gelirse
+        // atılıyor: `startSession` öncesi ekleme yazıcıyı hata durumuna düşürür. Bayrak
+        // bu yüzden oturum açıldıktan SONRA kalkıyor.
+        if !self.session_started.load(Ordering::Acquire) {
+            unsafe { self.writer.startSessionAtSourceTime(pts) };
+            self.session_started.store(true, Ordering::Release);
+        }
+
         // `readyForMoreMediaData` false ise kodlayıcı geride kalmış demektir. Beklemek
         // yakalama kuyruğunu tıkar ve GECİKME BİRİKİR; kareyi düşürmek doğru davranış.
-        if !adaptor.assetWriterInput().isReadyForMoreMediaData() {
+        if !unsafe { track.adaptor.assetWriterInput().isReadyForMoreMediaData() } {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         }
 
         // Havuzdan bir tampon al ve kareyi ORAYA kopyala — kaynağı tutmuyoruz.
-        let Some(pool) = (unsafe { adaptor.pixelBufferPool() }) else {
+        let Some(pool) = (unsafe { track.adaptor.pixelBufferPool() }) else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         };
@@ -486,28 +500,26 @@ impl AssetWriter {
         }
 
         let owned_ref: &CVPixelBuffer = unsafe { &*owned.cast::<CVPixelBuffer>() };
-        let appended = unsafe { adaptor.appendPixelBuffer_withPresentationTime(owned_ref, pts) };
-        let _ = pixels;
+        let pts = match track.last_pts {
+            Some((last, _)) => next_pts(last, pts),
+            None => pts,
+        };
+        let appended = unsafe { track.adaptor.appendPixelBuffer_withPresentationTime(owned_ref, pts) };
 
         if appended {
             self.video_frames.fetch_add(1, Ordering::Relaxed);
             // Tampon SERBEST BIRAKILMIYOR, saklanıyor: ekran durduğunda tekrar
-            // edilecek (bkz. `repeat_last`). Eskisi burada düşüp bırakılıyor.
-            *self.last_frame.lock().unwrap() = Some(RetainedBuffer(owned));
-            *self.last_pts.lock().unwrap() = Some((pts, std::time::Instant::now()));
+            // edilecek (bkz. `tick_repeat`). Eskisi burada düşüp bırakılıyor.
+            track.last_frame = Some(RetainedBuffer(owned));
+            track.last_pts = Some((pts, std::time::Instant::now()));
         } else {
             // İlk başarısızlık sessiz kalmasın: yazıcı hata durumuna düştüyse
             // bundan SONRAKİ her ekleme de başarısız olur ve kayıt boş çıkar.
             if self.dropped.fetch_add(1, Ordering::Relaxed) == 0 {
-                let err = unsafe { self.writer.error() };
-                let reason = err
-                    .as_ref()
-                    .and_then(|e| e.localizedFailureReason())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
                 log::warn!(
-                    "ilk kare eklenemedi — durum {:?}, sebep: {reason}",
-                    unsafe { self.writer.status() }
+                    "ilk kare eklenemedi — durum {:?}, sebep: {}",
+                    unsafe { self.writer.status() },
+                    describe(unsafe { self.writer.error() })
                 );
             }
             unsafe { CFRelease(owned) };
@@ -532,31 +544,25 @@ impl AssetWriter {
     /// Bedeli yok: H.264 birebir aynı kareyi birkaç bitlik P-kare olarak kodluyor.
     /// `min_gap`ten daha yakın bir tekrar yazılmıyor.
     pub fn tick_repeat(&self, min_gap: std::time::Duration) -> bool {
-        if !self.session_started.load(Ordering::Acquire) {
+        let mut track = self.video.lock().unwrap();
+        if track.finished {
             return false;
         }
-        let (base, at) = match *self.last_pts.lock().unwrap() {
-            Some(v) => v,
-            None => return false,
-        };
+        let Some((base, at)) = track.last_pts else { return false };
         let elapsed = at.elapsed();
         if elapsed < min_gap {
             return false;
         }
-        let held = self.last_frame.lock().unwrap();
-        let Some(buf) = held.as_ref() else { return false };
-        let adaptor = self.adaptor.lock().unwrap();
-        if !unsafe { adaptor.assetWriterInput().isReadyForMoreMediaData() } {
+        let Some(buf) = &track.last_frame else { return false };
+        if !unsafe { track.adaptor.assetWriterInput().isReadyForMoreMediaData() } {
             return false;
         }
-        let pts = advance(base, elapsed);
+        let pts = next_pts(base, advance(base, elapsed));
         let pixels: &CVPixelBuffer = unsafe { &*buf.0.cast::<CVPixelBuffer>() };
-        let ok = unsafe { adaptor.appendPixelBuffer_withPresentationTime(pixels, pts) };
+        let ok = unsafe { track.adaptor.appendPixelBuffer_withPresentationTime(pixels, pts) };
         if ok {
             self.video_frames.fetch_add(1, Ordering::Relaxed);
-            drop(adaptor);
-            drop(held);
-            *self.last_pts.lock().unwrap() = Some((pts, std::time::Instant::now()));
+            track.last_pts = Some((pts, std::time::Instant::now()));
         } else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -583,13 +589,7 @@ impl AssetWriter {
         } else {
             // İlk ses hatası sessiz kalmasın: biçim uyuşmazlığı tüm sesi düşürür.
             if self.audio_dropped.fetch_add(1, Ordering::Relaxed) == 0 {
-                let err = unsafe { self.writer.error() };
-                let reason = err
-                    .as_ref()
-                    .and_then(|e| e.localizedFailureReason())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                log::warn!("ilk ses örneği eklenemedi — sebep: {reason}");
+                log::warn!("ilk ses örneği eklenemedi — sebep: {}", describe(unsafe { self.writer.error() }));
             }
         }
     }
@@ -603,7 +603,11 @@ impl AssetWriter {
                 return Err("hiç kare yakalanamadı".into());
             }
 
-            self.video.lock().unwrap().markAsFinished();
+            {
+                let mut track = self.video.lock().unwrap();
+                track.finished = true;
+                track.adaptor.assetWriterInput().markAsFinished();
+            }
             if let Some(a) = &self.audio {
                 a.lock().unwrap().markAsFinished();
             }
@@ -633,20 +637,53 @@ impl AssetWriter {
                 return Err("sonlandırma zaman aşımına uğradı".into());
             }
             if self.writer.status() == AVAssetWriterStatus::Failed {
-                return Err(format!("yazma başarısız: {:?}", self.writer.error()));
+                return Err(format!("yazma başarısız: {}", describe(self.writer.error())));
             }
             Ok(())
         }
     }
 }
 
+/// Yazıcının hatası, kök nedeniyle. `{:?}` iç hatayı yalnız bellek adresi olarak basıyordu;
+/// -11800 ("işlem tamamlanamadı") ise tek başına hiçbir şey söylemiyor.
+fn describe(error: Option<Retained<NSError>>) -> String {
+    let mut chain = Vec::new();
+    let mut next = error;
+    while let Some(e) = next {
+        let why = e.localizedFailureReason().unwrap_or_else(|| e.localizedDescription());
+        chain.push(format!("{} {} ({why})", e.domain(), e.code()));
+        next = e.underlyingErrors().firstObject();
+    }
+    if chain.is_empty() { "bilinmiyor".into() } else { chain.join(" ← ") }
+}
+
+/// Ardışık iki karenin damgaları arasındaki en küçük aralık.
+const MIN_STEP: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Karenin yazılacağı damga: kendi damgası, ama son yazılandan en az [`MIN_STEP`] sonra.
+///
+/// `AVAssetWriter` geri giden damgada `Failed` durumuna düşüyor ve kaydın TAMAMI gidiyor.
+/// Gerçek kareler geride kalabiliyor: damgaları ekranda göründükleri an, bize ulaşmaları
+/// ise daha sonra. O arada [`AssetWriter::tick_repeat`] bir tekrar yazdıysa ve bu kare bir
+/// öncekinden geç ulaştıysa damgası tekrarın gerisinde. Kare atılmıyor, öne alınıyor: ekran
+/// o andan sonra yine durursa videoda kalacak görüntü bu.
+fn next_pts(last: CMTime, pts: CMTime) -> CMTime {
+    let mut earliest = advance(last, MIN_STEP);
+    // Kaba ölçekte 1 ms sıfıra yuvarlanabilir.
+    earliest.value = earliest.value.max(last.value + 1);
+    // Ölçekler farklı olabilir; çapraz çarpılıyor.
+    let ours = i128::from(pts.value) * i128::from(earliest.timescale.max(1));
+    let floor = i128::from(earliest.value) * i128::from(pts.timescale.max(1));
+    if ours < floor { earliest } else { pts }
+}
+
 /// Bir zaman damgasını verilen süre kadar ilerletir.
 ///
 /// Ayrı bir fonksiyon çünkü sessizce yanlış olabilecek tek yer burası: `value`
 /// saniye değil, `timescale` biriminde. Ölçeği unutmak izleri saatlerce kaydırırdı.
-fn advance(base: objc2_core_media::CMTime, by: std::time::Duration) -> objc2_core_media::CMTime {
+fn advance(base: CMTime, by: std::time::Duration) -> CMTime {
     let ts = base.timescale.max(1);
-    objc2_core_media::CMTime {
+    CMTime {
         value: base.value + (by.as_secs_f64() * ts as f64).round() as i64,
         timescale: ts,
         flags: base.flags,
@@ -740,6 +777,135 @@ mod tests {
             CFRelease(src);
             CFRelease(dst);
         }
+    }
+
+    /// Akışın verdiği biçimde (420v) düz bir kare. Çağıran `CFRelease` ile bırakıyor.
+    fn frame() -> *mut std::ffi::c_void {
+        const K_420V: u32 = 0x3432_3076;
+        let mut pb: *mut std::ffi::c_void = std::ptr::null_mut();
+        let rc = unsafe {
+            CVPixelBufferCreate(std::ptr::null(), 320, 240, K_420V, std::ptr::null(), &mut pb)
+        };
+        assert_eq!(rc, 0, "CVPixelBufferCreate başarısız");
+        pb
+    }
+
+    /// Ekranda `ms` anında görünen karenin damgası; ScreenCaptureKit nanosaniye ölçeği veriyor.
+    fn at(ms: i64) -> objc2_core_media::CMTime {
+        objc2_core_media::CMTime {
+            value: 5_000_000_000 + ms * 1_000_000,
+            timescale: 1_000_000_000,
+            flags: objc2_core_media::CMTimeFlags(1),
+            epoch: 0,
+        }
+    }
+
+    fn writer(name: &str) -> (AssetWriter, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("copyboard-{name}-{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let w = AssetWriter::new(&path, 320, 240, 60, 5_000_000, false).expect("yazıcı kurulamadı");
+        (w, path)
+    }
+
+    const FINISH: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// Ekran bir süre durup yeniden oynayınca kayıt TAMAMEN gidiyordu (-11800).
+    ///
+    /// Zamanlayıcı son kareyi "şimdi"nin damgasıyla tekrarlıyor; ondan önce ekrana gelmiş
+    /// ama bize sonra ulaşan kare geride kalıyor. GitHub'ın Mac'inde ölçüldü: tam ekran bir
+    /// uygulamanın hareketsiz bir bölgesinin kaydı 37. karede bozuldu.
+    #[test]
+    fn tekrardan_geride_kalan_kare_kaydi_bozmuyor() {
+        use std::time::Duration;
+        let (w, path) = writer("geride");
+        let kare = frame();
+        let put = |ms| {
+            unsafe { w.append_video(kare, at(ms)) };
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        put(0);
+        put(33);
+        put(66);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(w.tick_repeat(Duration::ZERO), "durgun ekranda tekrar yazılmadı");
+        // Tekrarın damgası 190 ms'yi geçti; bu kare ekrana 120. ms'de gelmişti.
+        put(120);
+        put(400);
+        put(433);
+        let result = w.finish(FINISH);
+        let dropped = w.dropped.load(Ordering::Relaxed);
+        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        unsafe { CFRelease(kare) };
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result, Ok(()));
+        assert_eq!(dropped, 0, "hiçbir kare düşmemeli");
+        assert!(bytes > 0);
+    }
+
+    /// Kareler ve tekrarlar ayrı thread'lerden AYNI ANDA geliyor. Kilitler ters sırayla
+    /// alındığında ikisi birbirini bekliyor ve kayıt bir daha durdurulamıyordu.
+    #[test]
+    fn kareler_ve_tekrarlar_ayni_anda_yazilabiliyor() {
+        use std::time::{Duration, Instant};
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (w, path) = writer("eszamanli");
+            let kare = frame();
+            let live = AtomicBool::new(true);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    while live.load(Ordering::Relaxed) {
+                        w.tick_repeat(Duration::ZERO);
+                        std::thread::sleep(Duration::from_micros(300));
+                    }
+                });
+                let t0 = Instant::now();
+                for i in 0..500 {
+                    // Teslim gecikmesi 0-8 ms arasında oynuyor.
+                    let shown = t0.elapsed().as_millis() as i64 - (i % 5) * 2;
+                    unsafe { w.append_video(kare, at(shown)) };
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                live.store(false, Ordering::Relaxed);
+            });
+            let result = w.finish(FINISH);
+            unsafe { CFRelease(kare) };
+            let _ = std::fs::remove_file(&path);
+            let _ = tx.send(result);
+        });
+        let result = rx.recv_timeout(Duration::from_secs(30)).expect("kare ve tekrar birbirini kilitledi");
+        assert_eq!(result, Ok(()));
+    }
+
+    /// Zamanlayıcı en çok 250 ms geç uyanıyor; o arada kayıt bitmiş olabilir.
+    #[test]
+    fn biten_kayda_kare_eklenmiyor() {
+        let (w, path) = writer("bitti");
+        let kare = frame();
+        unsafe { w.append_video(kare, at(0)) };
+        let result = w.finish(FINISH);
+        assert!(!w.tick_repeat(std::time::Duration::ZERO));
+        unsafe { w.append_video(kare, at(50)) };
+        let frames = w.video_frames.load(Ordering::Relaxed);
+        unsafe { CFRelease(kare) };
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames, 1);
+    }
+
+    #[test]
+    fn damga_son_yazilanin_gerisine_dusmuyor() {
+        let ms = |t: CMTime| (t.value as f64 / f64::from(t.timescale) * 1000.0 - 5000.0).round() as i64;
+        assert_eq!(ms(next_pts(at(100), at(116))), 116, "ilerideki damgaya dokunulmuyor");
+        assert_eq!(ms(next_pts(at(100), at(100))), 101, "aynı damga öne alınıyor");
+        assert_eq!(ms(next_pts(at(100), at(40))), 101, "geride kalan damga öne alınıyor");
+        // Başka ölçekte verilen damga: 5,2 sn = 3120/600, son yazılandan (5,1 sn) ileride.
+        let coarse = CMTime { value: 3_120, timescale: 600, ..at(0) };
+        assert_eq!(ms(next_pts(at(100), coarse)), 200);
+        // 1 ms'nin sıfıra yuvarlandığı kaba ölçekte de ilerliyor.
+        let whole = CMTime { value: 7, timescale: 1, ..at(0) };
+        let next = next_pts(whole, whole).value;
+        assert_eq!(next, 8);
     }
 
     #[test]

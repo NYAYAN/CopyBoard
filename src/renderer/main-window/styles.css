@@ -1233,10 +1233,6 @@ kbd+kbd {
     box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-.gallery-item.copied {
-    box-shadow: inset 0 0 0 2px var(--success);
-}
-
 /* The height has a floor the eye doesn't see: the action column is four 22px buttons with
    --sp-1 between them and --sp-2 top and bottom, which needs 102px. At 92px the last one
    (Sil) was cut in half. 108 clears it with a little slack — anything shorter clips the
@@ -1340,6 +1336,89 @@ kbd+kbd {
     font-size: var(--fs-2xs);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
+}
+
+/* "Copied", over the picture that was copied. Covers the time chip and the hover buttons
+   on purpose — for this one second it is the only thing the card has to say — but lets
+   clicks through to them. The scrim is dark enough for white text on a white screenshot.
+
+   The way out is a second animation with a delay rather than one long one: reduced motion
+   cuts durations and not delays, so there the tick still stands for its 0.9 s. */
+.shot-copied {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    border-radius: inherit;
+    background: rgba(0, 0, 0, 0.6);
+    /* Most captures are text on white; without this their lines read through the word. */
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    box-shadow: inset 0 0 0 2px var(--success);
+    color: #fff;
+    pointer-events: none;
+    animation: shot-copied-in var(--dur-fast) var(--ease-standard),
+        shot-copied-out var(--dur-med) var(--ease-standard) 0.9s forwards;
+}
+
+/* --bg-base for the stroke: near-black on the dark theme's bright green, near-white on the
+   light theme's deep one. White would be 2:1 on the former. */
+.shot-copied-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-full);
+    background: var(--success);
+    color: var(--bg-base);
+    animation: shot-copied-pop var(--dur-slow) cubic-bezier(0.34, 1.56, 0.64, 1),
+        shot-copied-pulse 0.5s var(--ease-out) 0.1s;
+}
+
+.shot-copied-mark svg {
+    width: 22px;
+    height: 22px;
+}
+
+.shot-copied-mark path {
+    stroke-dasharray: 1;
+    animation: shot-copied-draw var(--dur-slow) var(--ease-out) 0.12s backwards;
+}
+
+.shot-copied-text {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    animation: shot-copied-rise var(--dur-med) var(--ease-out) 0.08s backwards;
+}
+
+@keyframes shot-copied-in {
+    from { opacity: 0; }
+}
+
+@keyframes shot-copied-out {
+    to { opacity: 0; }
+}
+
+@keyframes shot-copied-pop {
+    from { transform: scale(0.4); }
+}
+
+@keyframes shot-copied-pulse {
+    from { box-shadow: 0 0 0 0 var(--success); }
+    to { box-shadow: 0 0 0 14px transparent; }
+}
+
+@keyframes shot-copied-draw {
+    from { stroke-dashoffset: 1; }
+}
+
+@keyframes shot-copied-rise {
+    from { opacity: 0; transform: translateY(4px); }
 }
 
 .gallery-empty {

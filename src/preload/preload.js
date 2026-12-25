@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('api', {
     openScreenshotFolder: () => ipcRenderer.send('open-screenshot-folder'),
     showScreenshotMenu: (id) => ipcRenderer.send('screenshot-context-menu', id),
     onScreenshotsUpdated: (callback) => ipcRenderer.on('screenshots-updated', (_, list) => callback(list)),
+    onScreenshotCopied: (callback) => ipcRenderer.on('screenshot-copied', (_, id) => callback(id)),
 
     // Large screenshot viewer window
     openScreenshotViewer: (id) => ipcRenderer.send('open-screenshot-viewer', id),

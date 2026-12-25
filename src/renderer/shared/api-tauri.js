@@ -395,6 +395,7 @@
         openScreenshotFolder: () => send('open_screenshot_folder'),
         showScreenshotMenu: (id) => send('screenshot_context_menu', { id }),
         onScreenshotsUpdated: (cb) => on('screenshots-updated', cb),
+        onScreenshotCopied: (cb) => on('screenshot-copied', cb),
 
         // ── Büyük görüntüleyici ─────────────────────────────────────────────
         openScreenshotViewer: (id) => send('open_screenshot_viewer', { id }),

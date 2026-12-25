@@ -3,7 +3,7 @@ const { t } = require('../i18n');
 const fs = require('fs');
 const path = require('path');
 const { showToast } = require('../window-manager');
-const { addScreenshot, publicList, getScreenshotById, deleteScreenshot, pruneMissing, screenshotsDir } = require('../screenshot-library');
+const { addScreenshot, publicList, getScreenshotById, deleteScreenshot, pruneMissing, screenshotsDir, notifyCopied } = require('../screenshot-library');
 
 // Screenshot gallery IPC (main window).
 
@@ -189,6 +189,7 @@ function copyShot(id) {
         const img = nativeImage.createFromPath(shot.file);
         if (img.isEmpty()) throw new Error(t('Görüntü okunamadı'));
         clipboard.writeImage(img);
+        notifyCopied(id);
         showToast('Resim Kopyalandı.', 'success');
     } catch (err) {
         showToast('Kopyalama Hatası: ' + err.message, 'error');

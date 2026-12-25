@@ -16,6 +16,9 @@ const { ICONS: SHARED_ICONS } = window.CopyBoardShared;
 const GALLERY_ICONS = {
     zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+    // Starts at the short arm and has a pathLength of 1, so the stylesheet can draw it in
+    // the way a hand would.
+    tick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M4.5 12.5 9.5 17.5 19.5 7"/></svg>',
     empty: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>'
 };
 
@@ -111,7 +114,8 @@ export function renderGallery(list) {
         };
         mkBtn('act-zoom', 'open', t('Büyük Görüntüle'), GALLERY_ICONS.zoom,
             () => window.api.openScreenshotViewer(shot.id));
-        mkBtn('act-copy', 'copy', t('Kopyala'), SHARED_ICONS.copy, () => copyShot(item, shot.id));
+        mkBtn('act-copy', 'copy', t('Kopyala'), SHARED_ICONS.copy,
+            () => window.api.copyScreenshot(shot.id));
         mkBtn('act-folder', 'folder', t('Klasörde Göster'), GALLERY_ICONS.folder,
             () => window.api.showScreenshotFile(shot.id));
         mkBtn('act-del', 'delete', t('Sil'), SHARED_ICONS.trash,
@@ -121,7 +125,8 @@ export function renderGallery(list) {
         item.appendChild(time);
         item.appendChild(actions);
 
-        item.addEventListener('click', () => copyShot(item, shot.id));
+        // Plain click = copy, mirroring the history rows; showCopied() confirms it.
+        item.addEventListener('click', () => window.api.copyScreenshot(shot.id));
         item.addEventListener('mousedown', () => paint(item, false));
         item.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -136,12 +141,30 @@ export function renderGallery(list) {
     paint(itemById(selectedId) || items()[0], false);
 }
 
-// Plain click = copy, mirroring the history rows. Brief flash as feedback (the toast
-// confirms it too).
-function copyShot(item, id) {
-    window.api.copyScreenshot(id);
-    item.classList.add('copied');
-    setTimeout(() => item.classList.remove('copied'), 800);
+// The tick over the picture, next to the toast. It hangs on the main process saying the
+// image IS on the clipboard, not on the click: a copy that failed must not claim it worked,
+// and one asked for from the native menu never passes through a click handler here.
+const COPIED_MS = 1100; // .shot-copied has faded out by then
+
+function showCopied(id) {
+    const item = itemById(id);
+    if (!item) return;
+    // Copying the same picture again plays the tick again instead of stacking a second one.
+    const old = item.querySelector('.shot-copied');
+    if (old) old.remove();
+
+    const badge = document.createElement('div');
+    badge.className = 'shot-copied';
+    const mark = document.createElement('span');
+    mark.className = 'shot-copied-mark';
+    mark.innerHTML = GALLERY_ICONS.tick;
+    const text = document.createElement('span');
+    text.className = 'shot-copied-text';
+    text.textContent = t('Kopyalandı');
+    badge.appendChild(mark);
+    badge.appendChild(text);
+    item.appendChild(badge);
+    setTimeout(() => badge.remove(), COPIED_MS);
 }
 
 function move(delta) {
@@ -199,7 +222,7 @@ function onKey(e) {
             if (!item) return;
             e.preventDefault();
             if (mod) window.api.openScreenshotViewer(item.dataset.shotId);
-            else copyShot(item, item.dataset.shotId);
+            else window.api.copyScreenshot(item.dataset.shotId);
             return;
         }
         case 'o':
@@ -242,5 +265,6 @@ export function initGallery() {
     document.addEventListener('keydown', onKey);
 
     window.api.onScreenshotsUpdated((list) => renderGallery(list));
+    window.api.onScreenshotCopied(showCopied);
     window.api.getScreenshots().then(renderGallery);
 }

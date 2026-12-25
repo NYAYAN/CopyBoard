@@ -32,7 +32,12 @@ pub async fn copy_screenshot(app: tauri::AppHandle, id: String) {
     let Some(file) = shot.get("file").and_then(|f| f.as_str()) else { return };
     match std::fs::read(file) {
         Ok(png) => match super::capture::write_image_to_clipboard(&png) {
-            Ok(()) => crate::windows::toast::show(&app, "Resim Kopyalandı.", "success"),
+            Ok(()) => {
+                // Izgara onayı resmin üstünde gösteriyor. Dönüş değeri değil olay: sağ tık
+                // menüsünden kopyalarken cevabı bekleyen bir sayfa yok.
+                crate::windows::emit_to(&app, crate::windows::main_window::LABEL, "screenshot-copied", &id);
+                crate::windows::toast::show(&app, "Resim Kopyalandı.", "success");
+            }
             Err(e) => crate::windows::toast::show(&app, &format!("Kopyalama Hatası: {e}"), "error"),
         },
         Err(e) => crate::windows::toast::show(&app, &format!("Kopyalama Hatası: {e}"), "error"),

@@ -46,6 +46,14 @@ function broadcastScreenshots() {
     }
 }
 
+// The grid confirms a copy on the picture itself, and only once the image really is on
+// the clipboard — so the confirmation starts here, not at the click.
+function notifyCopied(id) {
+    if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+        state.mainWindow.webContents.send('screenshot-copied', id);
+    }
+}
+
 // One-time repair for entries whose thumbnail predates the rule above. Without it the
 // change would only reach screenshots taken from now on, and a gallery of scroll captures
 // — the ones the old rule hurt most — would stay smeared until they aged out.
@@ -177,4 +185,4 @@ function pruneMissing() {
     return false;
 }
 
-module.exports = { addScreenshot, publicList, getScreenshotById, deleteScreenshot, pruneMissing, screenshotsDir, upgradeThumbnails };
+module.exports = { addScreenshot, publicList, getScreenshotById, deleteScreenshot, pruneMissing, screenshotsDir, upgradeThumbnails, notifyCopied };

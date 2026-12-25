@@ -2,7 +2,7 @@
 //
 // Ekran görüntüsü galerisinden ayrı bir modül, çünkü listelenen şey farklı: bir
 // videonun küçük resmi tek başına hangi kayıt olduğunu söylemiyor. Kart, küçük resmin
-// yanında ad, süre, boyut ve tarih taşıyor.
+// yanında çekildiği zamanı, süreyi ve boyutu taşıyor.
 //
 // Kayıtlar uygulamanın kendi `videos/` klasörüne yazılıyor ve burada bir indeksle
 // listeleniyor. Dosya Finder'dan silinirse ana süreç onu listeden eliyor, yani burada
@@ -26,30 +26,31 @@ const ICONS = {
 
 let items = [];
 let selected = 0;
+// Gelecek ilk listede seçilecek kayıt (bkz. `select`).
+let wanted = null;
 
-function fmtDuration(sec) {
-    if (!sec || sec < 0) return '';
-    const s = Math.round(sec);
-    const m = Math.floor(s / 60);
-    return `${m}:${String(s % 60).padStart(2, '0')}`;
-}
-
-function fmtSize(bytes) {
-    if (!bytes) return '';
-    const mb = bytes / 1048576;
-    return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`;
-}
-
-function fmtDate(iso) {
-    if (!iso) return '';
+// Kartın başlığı kaydın zamanı: "Bugün 14:43", "Dün 09:10", eskilerde tam tarih. Dosya
+// adı da yalnız zamandan oluşuyor ve karta sığmıyor; tam yol ipucunda.
+function fmtWhen(iso) {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
+    if (Number.isNaN(d.getTime())) return '';
+    const { groupKey, GROUP_LABELS, shortTime, fullTime } = window.CopyBoardContent;
+    const key = groupKey(d);
+    return key === 'today' || key === 'yesterday' ? `${t(GROUP_LABELS[key])} ${shortTime(d, key)}` : fullTime(d);
+}
+
+/// Liste geldiğinde bu kayıt seçili ve görünür olsun.
+export function select(id) {
+    wanted = id;
 }
 
 export function setVideos(list) {
     items = Array.isArray(list) ? list : [];
-    if (selected >= items.length) selected = Math.max(0, items.length - 1);
-    render();
+    const target = items.findIndex((v) => v.id === wanted);
+    wanted = null;
+    if (target >= 0) selected = target;
+    else if (selected >= items.length) selected = Math.max(0, items.length - 1);
+    render({ reveal: target >= 0 });
 }
 
 // `reveal`: seçili ögeyi görünüme kaydır. Yalnız klavyeyle gezerken true; silme
@@ -90,7 +91,7 @@ export function render(opts) {
             img.alt = '';
             thumb.appendChild(img);
         }
-        const dur = fmtDuration(v.duration);
+        const dur = window.CopyBoardMedia.duration(v.duration);
         if (dur) {
             const badge = document.createElement('span');
             badge.className = 'video-dur';
@@ -102,11 +103,11 @@ export function render(opts) {
         meta.className = 'video-meta';
         const name = document.createElement('div');
         name.className = 'video-name';
-        name.textContent = v.name || '';
+        name.textContent = fmtWhen(v.timestamp) || v.name || '';
         name.title = v.file || '';
         const sub = document.createElement('div');
         sub.className = 'video-sub';
-        sub.textContent = [fmtSize(v.bytes), v.w && v.h ? `${v.w}×${v.h}` : '', fmtDate(v.timestamp)]
+        sub.textContent = [window.CopyBoardMedia.size(v.bytes), v.w && v.h ? `${v.w}×${v.h}` : '']
             .filter(Boolean)
             .join(' · ');
         meta.append(name, sub);

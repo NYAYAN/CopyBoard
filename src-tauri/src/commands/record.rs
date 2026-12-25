@@ -32,24 +32,49 @@ pub fn delete_video(app: tauri::AppHandle, id: String, with_file: bool) {
 
 /// Videoyu varsayılan oynatıcıda açar.
 #[tauri::command]
-pub fn open_video(app: tauri::AppHandle, id: String) {
-    let Some(v) = crate::videos::by_id(&app.state::<AppState>().store, &id) else { return };
-    let Some(file) = v.get("file").and_then(|f| f.as_str()) else { return };
+pub async fn open_video(app: tauri::AppHandle, id: String) {
     use tauri_plugin_opener::OpenerExt;
-    if let Err(e) = app.opener().open_path(file, None::<&str>) {
-        log::warn!("video açılamadı ({file}): {e}");
-    }
+    launch(&app, &id, "Video açılamadı: {error}", |file| {
+        app.opener().open_path(file, None::<&str>)
+    });
 }
 
 /// Videoyu Finder/Gezgin'de gösterir.
 #[tauri::command]
-pub fn reveal_video(app: tauri::AppHandle, id: String) {
-    let Some(v) = crate::videos::by_id(&app.state::<AppState>().store, &id) else { return };
-    let Some(file) = v.get("file").and_then(|f| f.as_str()) else { return };
+pub async fn reveal_video(app: tauri::AppHandle, id: String) {
     use tauri_plugin_opener::OpenerExt;
-    if let Err(e) = app.opener().reveal_item_in_dir(file) {
-        log::warn!("video klasörde gösterilemedi ({file}): {e}");
+    launch(&app, &id, "Klasör açılamadı: {error}", |file| app.opener().reveal_item_in_dir(file));
+}
+
+fn launch(
+    app: &tauri::AppHandle,
+    id: &str,
+    failed: &str,
+    open: impl FnOnce(&str) -> Result<(), tauri_plugin_opener::Error>,
+) {
+    let store = &app.state::<AppState>().store;
+    let Some(v) = crate::videos::by_id(store, id) else { return };
+    let Some(file) = v.get("file").and_then(|f| f.as_str()) else { return };
+    // Sormadan açma: Windows olmayan dosyada kendi hata penceresini gösterip kapatılana
+    // kadar bekletiyor. Yayın, silinmiş kaydı açık listeden de düşürüyor.
+    if !std::path::Path::new(file).exists() {
+        crate::windows::toast::show(app, "Video bulunamadı, dosyası taşınmış ya da silinmiş.", "error");
+        crate::videos::broadcast(app);
+        return;
     }
+    #[cfg(target_os = "windows")]
+    crate::platform::windows::foreground::let_next_app_in_front();
+    if let Err(e) = open(file) {
+        let e = e.to_string();
+        log::warn!("video ({file}): {e}");
+        crate::windows::toast::show(app, &crate::i18n::t_vars(store, failed, &[("error", &e)]), "error");
+    }
+}
+
+/// Ana pencereyi Videolar bölümünde, bu kayıt seçili olarak açar.
+#[tauri::command]
+pub async fn show_video(app: tauri::AppHandle, id: String) {
+    crate::windows::main_window::show_video(&app, &id);
 }
 
 /// Kullanılabilir ses giriş aygıtları.
@@ -218,11 +243,14 @@ pub async fn record_start(
 ///
 /// `async`: `Recording::stop()` mux'u sonlandırmayı bekliyor. Senkron komut ana
 /// thread'de koşsaydı o süre boyunca tüm pencereler ve tepsi donardı.
+///
+/// `tz_offset_min`: `Date.getTimezoneOffset()`. Dosya adındaki saat kullanıcınınki olsun;
+/// yerel saati sayfa biliyor.
 #[tauri::command]
-pub async fn record_stop(app: tauri::AppHandle) {
+pub async fn record_stop(app: tauri::AppHandle, tz_offset_min: i64) {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = &app;
+        let _ = (&app, tz_offset_min);
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -255,7 +283,7 @@ pub async fn record_stop(app: tauri::AppHandle) {
                 let _ = h.run_on_main_thread(move || {
                     crate::windows::toast::show(
                         &h2,
-                        &format!("Video hazırlanıyor ({phase})… Bitince galeriye eklenecek."),
+                        "Video hazırlanıyor… Bitince Videolar bölümüne eklenecek.",
                         "info",
                     );
                     crate::capture::close_all(&h2, None);
@@ -288,8 +316,9 @@ pub async fn record_stop(app: tauri::AppHandle) {
                     }
                 };
 
-                store_recording(&app, &temp);
+                // Önce seçim ekranı gitsin: küçük resim çıkarmayı beklemesin.
                 crate::capture::close_all(&app, None);
+                store_recording(&app, &temp, &recording_name(crate::migrate::now_epoch(), tz_offset_min));
             });
 
         if let Err(e) = spawned {
@@ -301,24 +330,39 @@ pub async fn record_stop(app: tauri::AppHandle) {
     }
 }
 
-/// Geçici kaydı kalıcı dizine taşır ve galeriye ekler.
+/// `CopyBoard 2026-12-25 14.43.41.mp4` — kullanıcının dosyayı klasörde tanıyacağı ad.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn recording_name(epoch_secs: u64, tz_offset_min: i64) -> String {
+    let local = epoch_secs.saturating_add_signed(-tz_offset_min * 60);
+    let iso = crate::migrate::iso_from_epoch(local, 0);
+    format!("CopyBoard {} {}.mp4", &iso[..10], iso[11..19].replace(':', "."))
+}
+
+/// `name` doluysa "ad (2)", "ad (3)"… Saat geri alındığında aynı ad ikinci kez çıkabiliyor
+/// ve taşıma var olan kaydın üzerine yazardı.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let stem = name.trim_end_matches(".mp4");
+    std::iter::once(dir.join(name))
+        .chain((2..).map(|n| dir.join(format!("{stem} ({n}).mp4"))))
+        .find(|p| !p.exists())
+        .expect("sonsuz dizi")
+}
+
+/// Geçici kaydı kalıcı dizine taşır, galeriye ekler ve nerede durduğunu bildirir.
 ///
 /// Taşıma önce `rename` ile deneniyor: geçici dizinle hedef aynı birimdeyse bu anlık
 /// ve kopya üretmiyor. Farklı birimlerdeyse (bazı kurulumlarda `/tmp` ayrı) `rename`
 /// başarısız oluyor, o zaman kopyala-sil'e düşülüyor.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn store_recording(app: &tauri::AppHandle, temp: &std::path::Path) {
+pub(crate) fn store_recording(app: &tauri::AppHandle, temp: &std::path::Path, name: &str) {
     let dir = crate::videos::videos_dir(app);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         log::error!("video dizini oluşturulamadı: {e}");
         crate::windows::toast::show(app, &format!("Kaydetme Hatası: {e}"), "error");
         return;
     }
-    let name = temp
-        .file_name()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_else(|| std::ffi::OsString::from("kayit.mp4"));
-    let dest = dir.join(&name);
+    let dest = free_path(&dir, name);
 
     let moved = std::fs::rename(temp, &dest).is_ok()
         || (std::fs::copy(temp, &dest).is_ok() && {
@@ -341,8 +385,8 @@ pub(crate) fn store_recording(app: &tauri::AppHandle, temp: &std::path::Path) {
     }
 
     log::info!("video kaydedildi: {}", dest.display());
-    crate::videos::add(app, &dest);
-    crate::windows::toast::show(app, "Video Kaydedildi.", "success");
+    let video = crate::videos::add(app, &dest);
+    crate::windows::toast::show_video(app, video);
 }
 
 // ── Kaydırmalı yakalama ──────────────────────────────────────────────────────
@@ -630,5 +674,33 @@ pub fn teardown_streams(app: &tauri::AppHandle) {
             // görmediği için yolu da söylemiyoruz; geçici dosya sistemin temizliğine kalır.
             let _ = r.stop();
         }
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kayit_adi_kullanicinin_saatiyle() {
+        // 2026-12-25T11:43:33Z
+        assert_eq!(recording_name(1_798_199_013, -180), "CopyBoard 2026-12-25 14.43.33.mp4");
+        assert_eq!(recording_name(1_798_199_013, 0), "CopyBoard 2026-12-25 11.43.33.mp4");
+        assert_eq!(recording_name(1_798_199_013, 13 * 60), "CopyBoard 2026-12-24 22.43.33.mp4");
+    }
+
+    #[test]
+    fn ayni_adli_kaydin_uzerine_yazilmiyor() {
+        let dir = std::env::temp_dir().join(format!("copyboard-kayit-adi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "CopyBoard 2026-10-25 02.30.00.mp4";
+        let first = free_path(&dir, name);
+        assert_eq!(first, dir.join(name));
+        std::fs::write(&first, b"1").unwrap();
+        let second = free_path(&dir, name);
+        assert_eq!(second, dir.join("CopyBoard 2026-10-25 02.30.00 (2).mp4"));
+        std::fs::write(&second, b"2").unwrap();
+        assert_eq!(free_path(&dir, name), dir.join("CopyBoard 2026-10-25 02.30.00 (3).mp4"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

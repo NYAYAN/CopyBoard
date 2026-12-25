@@ -41,7 +41,7 @@ pub struct Runtime {
     pub main_hidden_at: Option<Instant>,
 
     pub toast_ready: bool,
-    pub pending_toast: Option<(String, String)>,
+    pub pending_toast: Option<crate::windows::toast::Toast>,
 }
 
 pub struct AppState {

@@ -1,4 +1,4 @@
-import { initState, setupEventListeners, updateHistoryState, resetSearchState, applyShortcutEnabled } from './modules/events.js';
+import { initState, setupEventListeners, updateHistoryState, resetSearchState, applyShortcutEnabled, showVideo } from './modules/events.js';
 import { renderHistory } from './modules/history-renderer.js';
 import { initGallery } from './modules/gallery.js';
 import { initVideos } from './modules/videos.js';
@@ -122,6 +122,8 @@ if (window.api.onUpdateVideos) {
         import('./modules/videos.js').then((m) => m.setVideos(list));
     });
 }
+
+if (window.api.onShowVideo) window.api.onShowVideo(showVideo);
 
 // Düğme görev çubuğundan da kapatılabiliyor (sağ tık → Pencereyi kapat); anahtar ona uysun.
 if (window.api.onTaskbarIconRemoved) {

@@ -244,6 +244,11 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+pub fn now_epoch() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
 /// `new Date().toISOString()` biçimi — geçmiş kayıtları JS tarafında bu biçimde okunuyor.
 pub fn now_iso() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};

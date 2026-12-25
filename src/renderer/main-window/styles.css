@@ -1598,10 +1598,10 @@ kbd+kbd {
     font-size: 22px;
 }
 
-/* Süre, küçük resmin köşesinde. */
+/* Süre, küçük resmin SOL alt köşesinde: sağ kenar düğmelerin. */
 .video-dur {
     position: absolute;
-    right: 4px;
+    left: 4px;
     bottom: 4px;
     padding: 1px 5px;
     border-radius: var(--r-xs);
@@ -1649,8 +1649,8 @@ kbd+kbd {
 .gallery-grid.single .video-item {
     display: grid;
     grid-template-columns: 140px 1fr;
-    align-items: center;
-    gap: var(--sp-3);
+    align-items: start;
+    gap: var(--sp-4);
     padding: var(--sp-2);
 }
 
@@ -1659,9 +1659,7 @@ kbd+kbd {
 }
 
 .gallery-grid.single .video-meta {
-    padding: 0;
-    /* Düğmeler sağda duruyor; yazı altlarına akmasın. */
-    padding-right: 84px;
+    padding: var(--sp-3) 0 0;
 }
 
 .gallery-grid.single .video-name {
@@ -1672,11 +1670,11 @@ kbd+kbd {
     font-size: 12px;
 }
 
-/* Yatay kartta düğmeler sağda, dikeyde ortalı ve yan yana. */
+/* Yatay kartta düğmeler sağ altta, yan yana; yazı üstte satırın tamamını kullanıyor. */
 .gallery-grid.single .video-item .shot-actions {
-    top: 50%;
-    right: var(--sp-2);
-    transform: translateY(-50%);
+    top: auto;
+    right: var(--sp-3);
+    bottom: var(--sp-3);
     flex-direction: row;
 }
 

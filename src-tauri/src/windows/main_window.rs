@@ -165,6 +165,13 @@ pub fn show(app: &tauri::AppHandle) {
     crate::clipboard::history::push_snapshot(app, LABEL);
 }
 
+/// Pencereyi Videolar bölümünde, verilen kayıt seçili olarak açar.
+pub fn show_video(app: &tauri::AppHandle, id: &str) {
+    // Olay önce: pencere göründüğünde bölüm yerinde olsun.
+    super::emit_to(app, LABEL, "show-video", id);
+    show(app);
+}
+
 /// Tepsi tıklaması: açıksa kapat, kapalıysa aç.
 pub fn toggle(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else {

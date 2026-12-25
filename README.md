@@ -54,9 +54,10 @@ CopyBoard, günlük iş akışınızı hızlandırmak ve verimliliğinizi artır
 
 ### 🎥 6. Video Ekran Kaydı
 - **Esnek Kayıt:** İster tam ekran, isterseniz sadece seçtiğiniz belirli bir alanın videosunu çekin.
-- **Format:** WebM formatında yüksek kaliteli kayıtlar alın.
+- **Format:** MP4 (H.264 + AAC); ek program gerekmeden her yerde açılır.
 - **Kalite Seçenekleri:** Yüksek, Orta veya Düşük kalite ayarları.
 - **Ses:** Mikrofon ve sistem sesi ayrı ayrı açılıp kapatılabilir.
+- **Kayıt nerede?** Kayıt bitince çıkan bildirimden oynatın ya da klasörünü açın. Tüm kayıtlar ana penceredeki **Videolar** bölümünde durur.
 
 ### 🔍 7. Gelişmiş OCR (Optik Karakter Tanıma)
 - **Metin Tanıma:** Ekranda gördüğünüz herhangi bir yazıyı (resim, PDF, video karesi vb.) seçerek anında metne dönüştürün.

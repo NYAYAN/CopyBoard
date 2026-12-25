@@ -1,6 +1,6 @@
 import { elements } from './dom.js';
 import * as videos from './videos.js';
-import { hideModal, confirmAction, settleConfirm } from './modals.js';
+import { hideModal, confirmAction, settleConfirm, resetView } from './modals.js';
 import { renderHistory } from './history-renderer.js';
 import { resetSelection } from './keyboard.js';
 import { initSettingsUI, onSettingsShown, syncWidgetSection, revealWidgetSection } from './settings-ui.js';
@@ -82,6 +82,13 @@ function showView(view) {
     // olabilir ve dosyalar kullanıcının klasöründe, Finder'dan silinmiş olabilir.
     if (view === 'videos') videos.refresh();
     if (view === 'history') focusSearch();
+}
+
+// The "video saved" notification was clicked: that recording, selected.
+export function showVideo(id) {
+    resetView(); // an open dialog would sit on top of the section
+    videos.select(id);
+    showView('videos');
 }
 
 export function currentView() {

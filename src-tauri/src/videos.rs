@@ -65,15 +65,20 @@ pub fn broadcast(app: &tauri::AppHandle) {
     );
 }
 
-/// Kaydedilen bir videoyu indekse ekler.
+/// Küçük resim çıkmasını en fazla bu kadar bekle; "kaydedildi" bildirimi bunun ardından.
+const DESCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Kaydedilen bir videoyu indekse ekler ve kaydını döner.
 ///
-/// Küçük resim ve süre çıkarma diske ve AVFoundation'a gidiyor; bu yüzden çağıran
-/// bunu ARKA PLANDA yapmalı — kaydetme panelinin geri çağrısını bekletmemeli.
-pub fn add(app: &tauri::AppHandle, path: &std::path::Path) {
+/// Küçük resim ve süre çıkarma diske ve medya çatısına gidiyor; bu yüzden çağıran bunu
+/// ARKA PLANDA yapmalı.
+pub fn add(app: &tauri::AppHandle, path: &std::path::Path) -> Value {
     let file = path.to_string_lossy().to_string();
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let (thumb, duration, w, h) = probe(path);
+    let id = uuid::Uuid::new_v4().to_string();
 
+    // Önce kayıt, sonra küçük resim: çözücü takılsa ya da dosyayı okuyamasa da video
+    // listede ve bildirim geliyor.
     let state = app.state::<AppState>();
     state.store.update("videos", Vec::<Value>::new(), |list: &mut Vec<Value>| {
         // Aynı yol yeniden kaydedilirse (üzerine yazma) girdi tekrarlanmasın.
@@ -81,21 +86,79 @@ pub fn add(app: &tauri::AppHandle, path: &std::path::Path) {
         list.insert(
             0,
             json!({
-                "id": uuid::Uuid::new_v4().to_string(),
+                "id": id,
                 "file": file,
                 "name": path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
                 "timestamp": crate::migrate::now_iso(),
                 "bytes": bytes,
-                "duration": duration,
-                "w": w,
-                "h": h,
-                "thumb": thumb,
+                "duration": 0,
+                "w": 0,
+                "h": 0,
+                "thumb": "",
             }),
         );
         list.truncate(MAX_VIDEOS);
         true
     });
     broadcast(app);
+
+    let (described, wait) = std::sync::mpsc::channel();
+    let (handle, video) = (app.clone(), id.clone());
+    std::thread::spawn(move || {
+        describe(&handle, &video);
+        let _ = described.send(());
+    });
+    let _ = wait.recv_timeout(DESCRIBE_WAIT);
+    by_id(&state.store, &id).unwrap_or_default()
+}
+
+/// Videodan küçük resmi, süreyi ve boyutu çıkarıp kaydına yazar. Bloklar.
+fn describe(app: &tauri::AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    let Some(file) = by_id(&state.store, id)
+        .and_then(|v| v.get("file").and_then(Value::as_str).map(std::path::PathBuf::from))
+    else {
+        return;
+    };
+    // Kilit DIŞINDA: çözme yüzlerce milisaniye sürebilir.
+    let (thumb, duration, w, h) = probe(&file);
+    if thumb.is_empty() && duration == 0.0 {
+        return;
+    }
+    state.store.update("videos", Vec::<Value>::new(), |list: &mut Vec<Value>| {
+        // Kayıt bu arada silinmiş olabilir, silinmişse geri getirmiyoruz.
+        let Some(video) = list.iter_mut().find(|v| v.get("id").and_then(Value::as_str) == Some(id))
+        else {
+            return false;
+        };
+        video["thumb"] = json!(thumb);
+        video["duration"] = json!(duration);
+        video["w"] = json!(w);
+        video["h"] = json!(h);
+        true
+    });
+    broadcast(app);
+}
+
+/// Küçük resmi olmayan kayıtları açılışta arka planda tamamlar. Windows sürümü 3.2.3'e
+/// kadar hiç çıkarmıyordu; o kayıtlar galeride boş siyah kart duruyor.
+pub fn describe_missing(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        // Açılış telaşı geçsin: yakalama, OCR ve ilk çizim öncelikli.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let missing: Vec<String> = public_list(&handle.state::<AppState>().store)
+            .iter()
+            .filter(|v| v.get("thumb").and_then(Value::as_str).is_none_or(str::is_empty))
+            .filter_map(|v| v.get("id")?.as_str().map(str::to_string))
+            .collect();
+        if !missing.is_empty() {
+            log::info!("{} videonun küçük resmi çıkarılıyor", missing.len());
+        }
+        for id in missing {
+            describe(&handle, &id);
+        }
+    });
 }
 
 /// İndeksten düşürür; `with_file` ise dosyayı da siler.
@@ -132,9 +195,13 @@ pub fn by_id(store: &Store, id: &str) -> Option<Value> {
 
 /// Videodan küçük resim, süre ve boyut çıkarır. Başarısızlıkta boş küçük resim ve
 /// sıfır süre döner — kayıt listede yine görünmeli, yalnız görseli olmaz.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn probe(path: &std::path::Path) -> (String, f64, u32, u32) {
-    match macos_probe(path) {
+    #[cfg(target_os = "macos")]
+    let found = macos_probe(path);
+    #[cfg(target_os = "windows")]
+    let found = windows_probe(path);
+    match found {
         Ok(v) => v,
         Err(e) => {
             log::warn!("video küçük resmi çıkarılamadı ({}): {e}", path.display());
@@ -143,9 +210,25 @@ fn probe(path: &std::path::Path) -> (String, f64, u32, u32) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn probe(_path: &std::path::Path) -> (String, f64, u32, u32) {
     (String::new(), 0.0, 0, 0)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_probe(path: &std::path::Path) -> Result<(String, f64, u32, u32), String> {
+    /// macOS'taki `setMaximumSize` ile aynı; gerekçesi orada.
+    const MAX: u32 = 320;
+    let clip = crate::capture::mf_reader::probe(path)?;
+    let frame = image::DynamicImage::ImageRgb8(clip.frame);
+    let small = if clip.width.max(clip.height) > MAX {
+        frame.resize(MAX, MAX, image::imageops::FilterType::Triangle)
+    } else {
+        frame
+    }
+    .into_rgb8();
+    let thumb = jpeg_data_url(small.as_raw(), small.width(), small.height())?;
+    Ok((thumb, clip.seconds, clip.width, clip.height))
 }
 
 /// Apple bu iki çağrıyı asenkron karşılıkları lehine "deprecated" işaretledi
@@ -299,14 +382,16 @@ fn cgimage_to_jpeg_data_url(
     for px in buf.chunks_exact(4) {
         rgb.extend_from_slice(&px[..3]);
     }
+    jpeg_data_url(&rgb, w as u32, h as u32)
+}
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn jpeg_data_url(rgb: &[u8], w: u32, h: u32) -> Result<String, String> {
+    use image::ImageEncoder;
     let mut jpeg = Vec::new();
-    {
-        use image::ImageEncoder;
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 72)
-            .write_image(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8)
-            .map_err(|e| e.to_string())?;
-    }
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 72)
+        .write_image(rgb, w, h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
     Ok(format!(
         "data:image/jpeg;base64,{}",
         crate::gallery::base64(&jpeg)

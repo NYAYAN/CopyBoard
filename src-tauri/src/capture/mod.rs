@@ -33,6 +33,8 @@ pub mod writer;
 pub mod recorder;
 /// Windows kaydının parçaları: MP4 yazıcı (Media Foundation) ve ses (WASAPI).
 #[cfg(target_os = "windows")]
+pub mod mf_reader;
+#[cfg(target_os = "windows")]
 pub mod mf_writer;
 #[cfg(target_os = "windows")]
 pub mod wasapi;
@@ -268,11 +270,13 @@ fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
     use crate::windows::capture_pool as pool;
     pool::note_foreground();
 
-    // Yakalama sırasında widget yakalanan görüntüye girmemeli.
-    grab.settle = app
-        .get_webview_window(crate::windows::widget::LABEL)
-        .is_some_and(|w| w.is_visible().unwrap_or(false));
-    crate::windows::hide_if_open(app, crate::windows::widget::LABEL);
+    // Widget ve bildirim yakalanan görüntüye girmemeli.
+    use crate::windows::{toast, widget};
+    grab.settle = [widget::LABEL, toast::LABEL].into_iter().any(|label| {
+        app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
+    });
+    crate::windows::hide_if_open(app, widget::LABEL);
+    toast::finished(app);
 
     let (mode, session, monitors) = (grab.mode.clone(), grab.session, grab.monitors.clone());
     grab.labels = (0..monitors.len()).map(crate::windows::capture::label_for).collect();
@@ -295,8 +299,9 @@ fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
 
 #[cfg(not(target_os = "windows"))]
 fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
-    // Yakalama sırasında widget yakalanan görüntüye girmemeli.
+    // Widget ve bildirim yakalanan görüntüye girmemeli.
     crate::windows::hide_if_open(app, "widget");
+    crate::windows::toast::finished(app);
 
     // Overlay'leri ÖNCE aç — yükleme yakalamalarla paralel yürüsün.
     let monitors = grab.monitors.clone();

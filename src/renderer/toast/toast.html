@@ -14,12 +14,43 @@
 
 <body>
     <div id="toast" class="toast">
+        <!-- .video-only: yalnız kaydedilen videonun bildiriminde (bkz. toast.js) -->
+        <button class="thumb video-only" data-act="play" aria-label="Oynat">
+            <img id="thumb" alt="">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+        </button>
         <span id="icon" class="icon"></span>
-        <span id="message"></span>
+        <div class="text">
+            <div id="message"></div>
+            <div class="where video-only">Videolar bölümüne eklendi</div>
+            <div id="facts" class="facts video-only"></div>
+        </div>
+        <button class="close video-only" data-act="close" aria-label="Kapat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round">
+                <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+        </button>
+        <div class="actions video-only">
+            <button class="primary" data-act="play">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <path d="M7 4.5v15l12-7.5z" />
+                </svg>
+                <span>Oynat</span>
+            </button>
+            <button data-act="folder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+                <span>Klasörde Göster</span>
+            </button>
+        </div>
         <div id="progress" class="progress"></div>
     </div>
 
     <script src="../shared/i18n.js"></script>
+    <script src="../shared/media-format.js"></script>
     <script src="toast.js"></script>
 </body>
 

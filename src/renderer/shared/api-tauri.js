@@ -373,7 +373,7 @@
             x: rect.x, y: rect.y, width: rect.w, height: rect.h,
         }),
         recordChunk: () => {},
-        recordStop: () => send('record_stop'),
+        recordStop: () => send('record_stop', { tzOffsetMin: new Date().getTimezoneOffset() }),
         setVideoQuality: (v) => send('set_video_quality', { value: String(v) }),
         setAudioMicDevice: (v) => send('set_audio_mic_device', { value: String(v) }),
         listAudioInputs: () => invoke('list_audio_inputs').catch(() => []),
@@ -381,6 +381,9 @@
         deleteVideo: (id, withFile) => send('delete_video', { id, withFile: !!withFile }),
         openVideo: (id) => send('open_video', { id }),
         revealVideo: (id) => send('reveal_video', { id }),
+        // Ana pencereyi Videolar bölümünde, bu kayıt seçili açar; bölümü açan taraf dinliyor.
+        showVideo: (id) => send('show_video', { id }),
+        onShowVideo: (cb) => on('show-video', cb),
         onUpdateVideos: (cb) => on('update-videos', cb),
         setAudioMic: (v) => send('set_audio_mic', { value: !!v }),
         setAudioSystem: (v) => send('set_audio_system', { value: !!v }),

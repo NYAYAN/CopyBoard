@@ -25,18 +25,30 @@ const MARGIN_TOP: f64 = 50.0;
 pub const MIN_HEIGHT: f64 = 60.0;
 pub const MAX_HEIGHT: f64 = 400.0;
 
+/// Metin, tür ve — düğmeli bildirimde — kaydedilen videonun indeks kaydı.
+pub type Toast = (String, String, Option<serde_json::Value>);
+
 /// Toast'u gösterir. Pencere henüz yüklenmediyse mesaj beklemeye alınır ve
 /// `toast_ready()` çağrıldığında teslim edilir (en son mesaj kazanır).
 pub fn show(app: &tauri::AppHandle, message: &str, kind: &str) {
+    deliver(app, (message.to_string(), kind.to_string(), None));
+}
+
+/// Kaydedilen videonun bildirimi: nerede durduğunu söylüyor, oynatıyor, klasörünü açıyor.
+/// Diğerlerinden farkı tıklanabilir ve daha uzun durması.
+pub fn show_video(app: &tauri::AppHandle, video: serde_json::Value) {
+    deliver(app, ("Video kaydedildi".into(), "success".into(), Some(video)));
+}
+
+fn deliver(app: &tauri::AppHandle, toast: Toast) {
     let state = app.state::<AppState>();
 
     if app.get_webview_window(LABEL).is_some() {
         let ready = state.runtime.lock().unwrap().toast_ready;
         if ready {
-            present(app, message, kind);
+            present(app, toast);
         } else {
-            state.runtime.lock().unwrap().pending_toast =
-                Some((message.to_string(), kind.to_string()));
+            state.runtime.lock().unwrap().pending_toast = Some(toast);
         }
         return;
     }
@@ -44,7 +56,7 @@ pub fn show(app: &tauri::AppHandle, message: &str, kind: &str) {
     {
         let mut rt = state.runtime.lock().unwrap();
         rt.toast_ready = false;
-        rt.pending_toast = Some((message.to_string(), kind.to_string()));
+        rt.pending_toast = Some(toast);
     }
     create(app);
 }
@@ -79,16 +91,31 @@ fn create(app: &tauri::AppHandle) {
             all_spaces: true,
             background: Some((0, 0, 0, 0)),
             visible: false,
+            // Pencere hiç key olmuyor; düğmesine ilk tıklama çalışmalı.
+            accept_first_mouse: true,
             ..Default::default()
         },
     ) {
         Ok(window) => {
-            // Tıklama geçirgen: altındaki uygulamayı engellemez.
-            if let Err(e) = window.set_ignore_cursor_events(true) {
-                log::warn!("toast tıklama geçirgenliği ayarlanamadı: {e}");
+            click_through(app, &window);
+            // Düğmesine basmak CopyBoard'u etkinleştirmesin, kullanıcının yazdığı yer kalsın.
+            if let Err(e) = crate::platform::make_nonactivating_panel(&window) {
+                log::warn!("bildirim panele çevrilemedi: {e}");
             }
+            // Yakalamadan hemen önce gizleniyor; solarak giderse hayaleti görüntüye giriyor.
+            #[cfg(target_os = "windows")]
+            crate::platform::windows::disable_transitions(&window);
         }
         Err(e) => log::error!("toast penceresi kurulamadı: {e}"),
+    }
+}
+
+/// Altındaki uygulamayı engellemez. Düğmeli bildirimin kartını sayfa sonradan bildiriyor
+/// (`set_hit_areas`), yalnız kart tıklanır oluyor.
+fn click_through(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    super::hit_test::clear(app, LABEL);
+    if let Err(e) = window.set_ignore_cursor_events(true) {
+        log::warn!("toast tıklama geçirgenliği ayarlanamadı: {e}");
     }
 }
 
@@ -100,13 +127,14 @@ pub fn ready(app: &tauri::AppHandle) {
         rt.toast_ready = true;
         rt.pending_toast.take()
     };
-    if let Some((message, kind)) = pending {
-        present(app, &message, &kind);
+    if let Some(toast) = pending {
+        present(app, toast);
     }
 }
 
-fn present(app: &tauri::AppHandle, message: &str, kind: &str) {
+fn present(app: &tauri::AppHandle, toast: Toast) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
+    click_through(app, &window);
 
     // ── SIRA ÖNEMLİ ─────────────────────────────────────────────────────────
     // Konum, pencere GÖRÜNÜR olduktan SONRA verilmeli. Gizli bir pencereye
@@ -130,7 +158,7 @@ fn present(app: &tauri::AppHandle, message: &str, kind: &str) {
         log::error!("toast gösterilemedi: {e}");
     }
     position(app);
-    super::emit_to(app, LABEL, "display-toast", (message, kind));
+    super::emit_to(app, LABEL, "display-toast", toast);
 }
 
 fn position(app: &tauri::AppHandle) {
@@ -155,9 +183,8 @@ fn position(app: &tauri::AppHandle) {
 
 /// Mesaj bittiğinde gizle — YOK ETME (pencere yeniden kullanılıyor).
 pub fn finished(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.hide();
-    }
+    super::hit_test::clear(app, LABEL);
+    super::hide_if_open(app, LABEL);
 }
 
 /// Renderer, yerleşimi ölçüp kendisine sığan yüksekliği istiyor: pencere sabit

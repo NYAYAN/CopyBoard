@@ -29,7 +29,7 @@ use windows::core::{Interface, HSTRING};
 use windows::Win32::Media::MediaFoundation::*;
 
 /// `MF_VERSION` — `(MF_SDK_VERSION << 16) | MF_API_VERSION`.
-const MF_VERSION_VALUE: u32 = (MF_SDK_VERSION << 16) | MF_API_VERSION;
+pub(super) const MF_VERSION_VALUE: u32 = (MF_SDK_VERSION << 16) | MF_API_VERSION;
 
 /// 100 ns biriminde bir saniye.
 pub const HNS_PER_SEC: i64 = 10_000_000;

@@ -79,6 +79,7 @@ Düzeltme: `set_focusable(false)` → `show()` → `set_focusable(true)` (tao yo
 | 17b | Ses: mikrofon + sistem sesi (WASAPI, loopback), karıştırma | --qa | ✓ 48 kHz float → AAC 201 kbps, 3,1 sn |
 | 17c | Kaydırma akışı (WGC → kırpılmış RGBA → Channel) kare sayısı | --qa | ✓ 26–27 kare / 2 sn |
 | 17d | Uzun kayıt bellek: `--record-test=ultra,20` sesli, WorkingSet 4 sn'de bir | ölçüm | ✓ 155–158 MB sabit (önce: DISABLE_THROTTLING ile 2,3 GB/30 sn; sessiz loopback'te karıştırıcı ilk paketi bekleyip yazıcıyı tıkıyordu) |
+| 17e | Kayıt bitti bildirimi: küçük resim, süre, Oynat / Klasörde Göster, karta tıklayınca Videolar'da o kayıt seçili (A28) | production kopyası | ✓ Durdur'dan ~0,8 sn sonra; kart dışı tıklama alttaki uygulamaya geçiyor |
 | 18 | OS tema tercihi (kayıt defteri) | --qa | ✓ |
 | 19 | Uyku / ekran kapanma bildirimleri | gerçek uyku | ✓ "ekran kapandı → yoklama durdu → uyanıldı → sürdü" |
 | 20 | Pencere konumları Electron ile | Win32 | ✓ widget 1509,287 401×65 ve ana 1540,592 birebir |

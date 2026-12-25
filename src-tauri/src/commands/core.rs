@@ -187,6 +187,8 @@ pub fn apply_language(app: &tauri::AppHandle, lang: &str) {
     // kaybolur. `window_ready` yeniden gelince bekleyenler teslim ediliyor.
     state.runtime.lock().unwrap().toast_ready = false;
     crate::windows::quickpaste::reset_ready();
+    // Açık bildirimin sayfası gidiyor; tıklanır alanı ekranda boş boş durmasın.
+    toast::finished(app);
     for (label, window) in app.webview_windows() {
         // Kalıcı overlay'lerin sayfası el sıkışmayla birlikte yenilenmeli; ekranda olana
         // ise hiç dokunulmuyor (süren kayıt ya da seçim gitmesin).

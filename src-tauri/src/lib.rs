@@ -190,6 +190,7 @@ pub fn run() {
             commands::record::delete_video,
             commands::record::open_video,
             commands::record::reveal_video,
+            commands::record::show_video,
             commands::record::set_audio_system,
             commands::record::get_audio_settings,
             commands::record::ensure_mic_permission,
@@ -266,6 +267,7 @@ pub fn run() {
 
             // Eski sürümlerden gelen bulanık küçük resimleri arka planda yenile.
             gallery::upgrade_thumbnails(&handle);
+            videos::describe_missing(&handle);
 
             // Uyku / ekran kilidi: yoklamayı durdur, bekleyen yazmaları boşalt.
             platform::install_power_observers(&handle);
@@ -386,7 +388,7 @@ pub fn run() {
                                     // Dördüncü parça `save` ise GERÇEK kaydetme yolundan
                                     // geçir: dizine taşıma + galeriye ekleme.
                                     if parts.next() == Some("save") {
-                                        commands::record::store_recording(&h, &p);
+                                        commands::record::store_recording(&h, &p, "record-test.mp4");
                                         let n = videos::public_list(&h.state::<AppState>().store).len();
                                         println!("RECORD_TEST: galeride {n} video");
                                     }

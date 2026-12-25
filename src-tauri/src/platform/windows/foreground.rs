@@ -10,10 +10,12 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SetForegroundWindow, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_TOOLWINDOW,
+    AllowSetForegroundWindow, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ASFW_ANY,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WS_EX_TOOLWINDOW,
 };
 
 /// Araç penceresi biçemi taşımayan kabuk yüzeyleri: Başlat/Arama/bildirimler, Alt+Tab ve
@@ -108,6 +110,23 @@ pub fn give_to_user() {
     unsafe {
         if GetForegroundWindow() != hwnd && !SetForegroundWindow(hwnd).as_bool() {
             log::debug!("ön plan kullanıcının penceresine bırakılamadı");
+        }
+    }
+}
+
+/// Birazdan açılacak programa öne çıkma izni verir.
+///
+/// Windows bu izni son girdiyi alan sürece tanıyor. Bildirim etkinleşmeyen bir pencere,
+/// tıklamasını da WebView2'nin süreci alıyor; izin bizde olmayınca oynatıcı ya da klasör
+/// kullanıcının penceresinin arkasında açılabiliyor. Boş bir fare olayı son girdiyi bizim
+/// yapıyor (PowerToys'un da yolu); imleç kıpırdamıyor.
+pub fn let_next_app_in_front() {
+    let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    // SAFETY: tek ve geçerli bir INPUT; ikinci çağrı yalnız izin veriyor.
+    unsafe {
+        SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
+        if let Err(e) = AllowSetForegroundWindow(ASFW_ANY) {
+            log::debug!("ön plan izni verilemedi: {e}");
         }
     }
 }

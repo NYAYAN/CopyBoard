@@ -1,4 +1,4 @@
-//! Windows pano erişimi.
+//! Windows panosunu AÇMADAN sorulanlar (açanlar: `clipboard`).
 //!
 //! macOS tarafıyla aynı iki gerekçe: `GetClipboardSequenceNumber` ile ucuz değişim
 //! tespiti, ve parola yöneticilerinin yazdığı sentinel formatların tanınması.
@@ -26,17 +26,4 @@ pub fn is_concealed() -> bool {
         let id = RegisterClipboardFormatW(*name);
         id != 0 && IsClipboardFormatAvailable(id).is_ok()
     })
-}
-
-/// Windows'ta metin okuma/yazma için `arboard` yeterli — sentinel formatların
-/// aksine standart bir yol var ve arboard OpenClipboard yarışlarını zaten
-/// yeniden deniyor.
-pub fn read_text() -> Option<String> {
-    arboard::Clipboard::new().ok()?.get_text().ok()
-}
-
-pub fn write_text(text: &str) -> bool {
-    arboard::Clipboard::new()
-        .and_then(|mut c| c.set_text(text.to_string()))
-        .is_ok()
 }

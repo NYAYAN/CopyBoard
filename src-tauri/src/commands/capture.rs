@@ -44,15 +44,45 @@ pub fn write_image_to_clipboard(png: &[u8]) -> Result<(), String> {
     crate::platform::clipboard_write_png(png)
 }
 
-fn copy_png(app: &tauri::AppHandle, png: Vec<u8>) {
-    match write_image_to_clipboard(&png) {
-        Ok(()) => {
-            // Galeri hatası kopyalamayı ASLA bozmasın — kopya zaten panoda.
-            let _ = crate::gallery::add(app, &png);
-            crate::windows::toast::show(app, "Resim Kopyalandı.", "success");
-        }
-        Err(e) => crate::windows::toast::show(app, &format!("Kopyalama Hatası: {e}"), "error"),
+/// Kopyalama hatasını bildirir ve günlüğe yazar. Yalnız bildirimde kalan bir hatanın
+/// nedeni, bildirim kapandıktan sonra bulunamıyordu.
+pub fn copy_failed(app: &tauri::AppHandle, what: &str, error: &str) {
+    log::error!("kopyalanamadı ({what}): {error}");
+    let store = &app.state::<AppState>().store;
+    let msg = crate::i18n::t_vars(store, "Kopyalama Hatası: {error}", &[("error", error)]);
+    crate::windows::toast::show(app, &msg, "error");
+}
+
+/// Resim panoya ya da dosyaya yazılamadı ama galeride duruyor. Ekrandaki sureti birazdan
+/// gidiyor; bildirim söylemezse kullanıcı resmi kaybetti sanıp baştan çekiyor.
+fn kept_in_gallery(app: &tauri::AppHandle, msg: &str, what: &str, error: &str) {
+    log::error!("{what}, galeride duruyor: {error}");
+    let store = &app.state::<AppState>().store;
+    crate::windows::toast::show(app, &crate::i18n::t_vars(store, msg, &[("error", error)]), "error");
+}
+
+/// Resmi panoya yazar, sonucu bildirir ve HER DURUMDA galeriye ekler; yeni kaydın kimliğini
+/// döner. Çağıranın elindeki tek suret bu: overlay kapanıyor, görüntüleyici de çizimi
+/// bırakmış oluyor. Pano yazılamadı diye giderse uzun bir kaydırmalı yakalama ya da çizim
+/// baştan yapılmak zorunda kalıyordu. Tersi de geçerli: galeri hatası kopyalamayı bozmaz.
+pub fn copy_and_file(app: &tauri::AppHandle, png: &[u8], copied_msg: &str, what: &str) -> Option<String> {
+    let copied = write_image_to_clipboard(png);
+    let filed = crate::gallery::add(app, png);
+    match copied {
+        Ok(()) => crate::windows::toast::show(app, copied_msg, "success"),
+        Err(e) if filed.is_some() => kept_in_gallery(
+            app,
+            "Kopyalama Hatası: {error}. Resim kaybolmadı, Ekran Görüntüleri bölümünde duruyor.",
+            &format!("{what} kopyalanamadı"),
+            &e,
+        ),
+        Err(e) => copy_failed(app, what, &e),
     }
+    filed
+}
+
+fn copy_png(app: &tauri::AppHandle, png: Vec<u8>) {
+    copy_and_file(app, &png, "Resim Kopyalandı.", "yakalanan resim");
     crate::capture::close_all(app, None);
 }
 
@@ -100,9 +130,12 @@ pub async fn snip_copy_color(app: tauri::AppHandle, hex: String) {
         let state = app.state::<AppState>();
         state.runtime.lock().unwrap().last_text = value.clone();
     }
-    crate::platform::clipboard_write_text(&value);
+    let copied = crate::platform::clipboard_write_text(&value);
     crate::clipboard::history::add(&app, &value);
-    crate::windows::toast::show(&app, &format!("Renk kodu kopyalandı: {value}"), "success");
+    match copied {
+        Ok(()) => crate::windows::toast::show(&app, &format!("Renk kodu kopyalandı: {value}"), "success"),
+        Err(e) => copy_failed(&app, "renk kodu", &e),
+    }
     crate::capture::close_all(&app, None);
 }
 
@@ -185,9 +218,20 @@ fn save_png(app: &tauri::AppHandle, window: Option<tauri::WebviewWindow>, png: V
                 crate::capture::close_all(&handle, None);
             }
             Err(e) => {
-                // Electron yazma hatasında da overlay'leri kapatıyordu: hata toast'ı
-                // karartmanın arkasında kalmasın, kullanıcı yeniden deneyebilsin.
-                crate::windows::toast::show(&handle, &format!("Kaydetme Hatası: {e}"), "error");
+                // Overlay'ler hatada da kapanıyor ki bildirim karartmanın arkasında kalmasın.
+                // Resim onlarla birlikte gitmesin diye galeriye giriyor (disk dolu, ağ
+                // sürücüsü koptu, yazma izni yok…).
+                if crate::gallery::add(&handle, &png).is_some() {
+                    kept_in_gallery(
+                        &handle,
+                        "Kaydetme Hatası: {error}. Resim kaybolmadı, Ekran Görüntüleri bölümünde duruyor.",
+                        "yakalanan resim kaydedilemedi",
+                        &e.to_string(),
+                    );
+                } else {
+                    log::error!("kaydedilemedi: {e}");
+                    crate::windows::toast::show(&handle, &format!("Kaydetme Hatası: {e}"), "error");
+                }
                 crate::capture::close_all(&handle, None);
             }
         }
@@ -242,10 +286,13 @@ pub async fn ocr_process(app: tauri::AppHandle, data_url: String) {
             // `spawn_blocking`den dönen bir async komutun içinde, yani worker thread'de.
             let h = app.clone();
             let t = text.clone();
-            let _ = app.run_on_main_thread(move || {
-                crate::platform::clipboard_write_text(&t);
+            crate::platform::on_clipboard_thread(&app, move || {
+                let copied = crate::platform::clipboard_write_text(&t);
                 crate::clipboard::history::add(&h, &t);
-                crate::windows::toast::show(&h, "Metin Kopyalandı.", "success");
+                match copied {
+                    Ok(()) => crate::windows::toast::show(&h, "Metin Kopyalandı.", "success"),
+                    Err(e) => copy_failed(&h, "tanınan metin", &e),
+                }
             });
         }
         Ok(Ok(_)) => crate::windows::toast::show(&app, "Metin bulunamadı.", "info"),
@@ -327,12 +374,12 @@ mod pano_gorsel_sizinti_testleri {
     /// meşru olarak tutuyor, temizlenince bırakıyor — o sızıntı değil.
     fn havuzsuz_threadde_fark(yaz: fn(&[u8]) -> Result<(), String>, png: Vec<u8>) -> isize {
         std::thread::spawn(move || {
-            assert!(crate::platform::clipboard_write_text("copyboard-sızıntı-testi"));
+            assert!(crate::platform::clipboard_write_text("copyboard-sızıntı-testi").is_ok());
             let once = canli_buyuk_blok_sayisi() as isize;
             for _ in 0..N {
                 yaz(&png).expect("panoya yazılamadı");
             }
-            assert!(crate::platform::clipboard_write_text("copyboard-sızıntı-testi"));
+            assert!(crate::platform::clipboard_write_text("copyboard-sızıntı-testi").is_ok());
             canli_buyuk_blok_sayisi() as isize - once
         })
         .join()

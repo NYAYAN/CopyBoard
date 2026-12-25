@@ -188,12 +188,8 @@ pub async fn viewer_copy_annotated(app: tauri::AppHandle, data_url: String) {
         crate::windows::toast::show(&app, "Kopyalama Hatası: görüntü oluşturulamadı", "error");
         return;
     };
-    if let Err(e) = super::capture::write_image_to_clipboard(&png) {
-        crate::windows::toast::show(&app, &format!("Kopyalama Hatası: {e}"), "error");
-        return;
-    }
-    let new_id = crate::gallery::add(&app, &png);
-    crate::windows::toast::show(&app, "Düzenlenen resim kopyalandı.", "success");
+    let new_id =
+        super::capture::copy_and_file(&app, &png, "Düzenlenen resim kopyalandı.", "düzenlenen resim");
 
     // Görüntüleyiciyi az önce dosyalanan kopyaya geçir: kullanıcı panoya tam olarak
     // ne gittiğini görür ve sonraki düzenlemeler onun üzerine biner. Ölçüye

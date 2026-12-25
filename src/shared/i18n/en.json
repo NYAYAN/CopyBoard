@@ -79,6 +79,8 @@
   "Kopyalandı": "Copied",
   "Düzenlenen resim kopyalandı.": "Edited image copied.",
   "Kopyalama Hatası: {error}": "Copy failed: {error}",
+  "Kopyalama Hatası: {error}. Resim kaybolmadı, Ekran Görüntüleri bölümünde duruyor.": "Copy failed: {error}. The image is not lost — it is in Screenshots.",
+  "Kaydetme Hatası: {error}. Resim kaybolmadı, Ekran Görüntüleri bölümünde duruyor.": "Save failed: {error}. The image is not lost — it is in Screenshots.",
   "Ekran görüntüsü silindi.": "Screenshot deleted.",
   "Dosya bulunamadı, galeriden kaldırıldı.": "File not found — removed from the gallery.",
   "Henüz ekran görüntüsü yok.": "No screenshots yet.",

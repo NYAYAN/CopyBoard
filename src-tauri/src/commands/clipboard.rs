@@ -18,10 +18,9 @@ pub fn write_and_record(app: &tauri::AppHandle, text: &str) {
     }
     let t = text.to_string();
     let h = app.clone();
-    // Pano yazımı AppKit'e dokunuyor → ana thread.
-    let _ = app.run_on_main_thread(move || {
-        if !crate::platform::clipboard_write_text(&t) {
-            log::error!("panoya yazılamadı");
+    crate::platform::on_clipboard_thread(app, move || {
+        if let Err(e) = crate::platform::clipboard_write_text(&t) {
+            super::capture::copy_failed(&h, "metin", &e);
         }
         history::add(&h, &t);
     });

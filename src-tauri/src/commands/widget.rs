@@ -77,8 +77,14 @@ pub async fn quickpaste_pick(app: tauri::AppHandle, text: String) {
         // 1 sn'lik izleyici kendi yazdığımızı "yeni" sanmasın diye önceden tohumla.
         state.runtime.lock().unwrap().last_text = text.clone();
     }
-    crate::platform::clipboard_write_text(&text);
+    let copied = crate::platform::clipboard_write_text(&text);
     crate::windows::quickpaste::hide(&app);
+    // Yazılamadıysa yapıştırma da yok: panoda hâlâ önceki içerik duruyor ve kullanıcının
+    // belgesine seçtiği öğe yerine o yapışırdı.
+    if let Err(e) = copied {
+        super::capture::copy_failed(&app, "hızlı yapıştırma", &e);
+        return;
+    }
 
     // macOS sentetik Cmd+V'yi Erişilebilirlik olmadan reddediyor. İzni iste (sistemin
     // diyaloğunda "Sistem Ayarları'nı Aç" düğmesi var) ve ne olduğunu söyle — kullanıcıyı

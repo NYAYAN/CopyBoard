@@ -329,12 +329,14 @@ pub(crate) fn store_recording(app: &tauri::AppHandle, temp: &std::path::Path) {
         log::error!("video taşınamadı: {} -> {}", temp.display(), dest.display());
         // Kayıt KAYBOLMASIN: geçici yolu panoya koy ve söyle.
         let p = temp.to_string_lossy().to_string();
-        crate::platform::clipboard_write_text(&p);
-        crate::windows::toast::show(
-            app,
-            "Video taşınamadı. Geçici dosya yolu panoya kopyalandı.",
-            "error",
-        );
+        match crate::platform::clipboard_write_text(&p) {
+            Ok(()) => crate::windows::toast::show(
+                app,
+                "Video taşınamadı. Geçici dosya yolu panoya kopyalandı.",
+                "error",
+            ),
+            Err(e) => super::capture::copy_failed(app, "geçici video yolu", &format!("{e} — {p}")),
+        }
         return;
     }
 

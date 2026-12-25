@@ -38,9 +38,9 @@ pub async fn copy_screenshot(app: tauri::AppHandle, id: String) {
                 crate::windows::emit_to(&app, crate::windows::main_window::LABEL, "screenshot-copied", &id);
                 crate::windows::toast::show(&app, "Resim Kopyalandı.", "success");
             }
-            Err(e) => crate::windows::toast::show(&app, &format!("Kopyalama Hatası: {e}"), "error"),
+            Err(e) => super::capture::copy_failed(&app, "galeri resmi", &e),
         },
-        Err(e) => crate::windows::toast::show(&app, &format!("Kopyalama Hatası: {e}"), "error"),
+        Err(e) => super::capture::copy_failed(&app, "galeri dosyası okunamadı", &e.to_string()),
     }
 }
 

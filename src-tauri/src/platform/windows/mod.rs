@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod clipboard;
 pub mod clipboard_formats;
 pub mod foreground;
 pub mod paste;

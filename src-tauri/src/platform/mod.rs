@@ -268,38 +268,70 @@ pub fn clipboard_is_concealed() -> bool {
 }
 
 pub fn clipboard_read_text() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    { macos::pasteboard::read_text() }
-    #[cfg(target_os = "windows")]
-    { windows::clipboard_formats::read_text() }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    { arboard::Clipboard::new().ok()?.get_text().ok() }
+    clipboard_try_read_text().ok().flatten()
 }
 
-pub fn clipboard_write_text(text: &str) -> bool {
+/// Panoyu o an başka bir program açık tutuyor; içerik okunamadı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardBusy;
+
+/// `clipboard_read_text`, ama "panoda metin yok" ile "okunamadı"yı ayırarak. Kilitlenen
+/// bir pano yalnız Windows'ta var.
+pub fn clipboard_try_read_text() -> Result<Option<String>, ClipboardBusy> {
     #[cfg(target_os = "macos")]
-    { macos::pasteboard::write_text(text) }
+    { Ok(macos::pasteboard::read_text()) }
     #[cfg(target_os = "windows")]
-    { windows::clipboard_formats::write_text(text) }
+    { windows::clipboard::read_text().map_err(|_| ClipboardBusy) }
     #[cfg(all(unix, not(target_os = "macos")))]
-    { arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())).is_ok() }
+    { Ok(arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok())) }
+}
+
+/// Pano yazımını doğru thread'de koşturur.
+///
+/// macOS'ta NSPasteboard AppKit'e dokunuyor → ana thread. Windows'ta ise ÇAĞIRANIN
+/// thread'i (komutlar `async`, yani worker): pano başka bir programdayken yazım 1,5 sn'ye
+/// kadar bekliyor ve ana thread'de beklemek bütün pencereleri ve kısayolları dondururdu.
+pub fn on_clipboard_thread(app: &tauri::AppHandle, write: impl FnOnce() + Send + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        write();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app.run_on_main_thread(write);
+    }
+}
+
+/// Metni panoya yazar. Sonuç yok sayılmamalı: yazılamadıysa panoda hâlâ ESKİ içerik
+/// durur ve "kopyalandı" demek kullanıcıya yanlış şeyi yapıştırtır.
+pub fn clipboard_write_text(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    { if macos::pasteboard::write_text(text) { Ok(()) } else { Err("pano yazımı reddetti".into()) } }
+    #[cfg(target_os = "windows")]
+    { windows::clipboard::write_text(text) }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    { arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())).map_err(|e| e.to_string()) }
 }
 
 /// Panoya PNG görseli yazar.
 ///
 /// macOS'ta veri olarak (`NSPasteboard.setData`), bkz. `macos::pasteboard::write_png`
 /// — arboard'ın NSImage yolu her kopyada piksel tamponunu süreçte bırakıyordu.
-/// Öteki platformlarda arboard: PNG çözülüp ham piksel olarak veriliyor.
+/// Windows'ta da kendi yolumuz: arboard'ın yazımı uzun resimlerde yarıda kalıyordu
+/// (bkz. `windows::clipboard`).
 pub fn clipboard_write_png(png: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     { macos::pasteboard::write_png(png) }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    { windows::clipboard::write_png(png) }
+    #[cfg(all(unix, not(target_os = "macos")))]
     { clipboard_write_png_arboard(png) }
 }
 
-/// arboard yolu: Windows/Linux'ta üretim; macOS'ta yalnız sızıntı testinin kontrol kolu
+/// arboard yolu: Linux'ta üretim; macOS'ta yalnız sızıntı testinin kontrol kolu
 /// (`commands::capture::pano_gorsel_sizinti_testleri`).
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(all(unix, not(target_os = "macos")), all(test, target_os = "macos")))]
 pub fn clipboard_write_png_arboard(png: &[u8]) -> Result<(), String> {
     let img = image::load_from_memory(png).map_err(|e| format!("görüntü çözülemedi: {e}"))?;
     let rgba = img.to_rgba8();

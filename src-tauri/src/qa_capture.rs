@@ -511,8 +511,16 @@ struct Img {
 }
 
 fn clipboard_image() -> Option<Img> {
-    let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
-    Some(Img { w: img.width, h: img.height, rgba: img.bytes.into_owned() })
+    #[cfg(target_os = "windows")]
+    {
+        let img = crate::platform::windows::clipboard::read_image()?;
+        Some(Img { w: img.width() as usize, h: img.height() as usize, rgba: img.into_raw() })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
+        Some(Img { w: img.width, h: img.height, rgba: img.bytes.into_owned() })
+    }
 }
 
 /// Panoyu bilinen bir METNE çeker — yani içindeki GÖRÜNTÜYÜ siler.

@@ -78,8 +78,13 @@ fn read_if_changed(app: &tauri::AppHandle, last_count: &mut i64) -> Option<Strin
             let _ = tx.send(Ok(Some((count, None))));
             return;
         }
-        let text = crate::platform::clipboard_read_text();
-        let _ = tx.send(Ok(Some((count, text))));
+        let result = match crate::platform::clipboard_try_read_text() {
+            Ok(text) => Ok(Some((count, text))),
+            // Pano o an başkasında. Sayacı ilerletirsek bu kopya "görülmüş" sayılır ve
+            // geçmişe HİÇ girmez; ilerletmezsek bir saniye sonra yeniden okunur.
+            Err(crate::platform::ClipboardBusy) => Ok(None),
+        };
+        let _ = tx.send(result);
     });
 
     if dispatched.is_err() {

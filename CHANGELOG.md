@@ -1,3 +1,26 @@
+# CopyBoard v3.3.0 Release Notes
+
+Çektiğiniz videonun nerede olduğunu artık bildirim gösteriyor; Windows'ta kısayollar ve seçim ekranı beklemeden açılıyor.
+
+## ✨ Yeni
+
+- **Çektiğiniz videoyu bildirimden açın.** Kayıt bitince çıkan bildirim videonun küçük resmini, süresini ve boyutunu gösteriyor. **Oynat** videoyu açıyor, **Klasörde Göster** dosyasını buluyor; bildirimin kendisine tıklayınca ana pencere Videolar bölümünde o kayıtla açılıyor.
+- **Görev çubuğunda CopyBoard (Windows).** Simgesine tıklayınca ekran görüntüsü, metin okuma, renk kodu, kaydırmalı yakalama, video ve hızlı yapıştır aynı menüden açılıyor. İstemezseniz Ayarlar → Genel → "Görev çubuğunda göster" ile kapatabilirsiniz.
+- **Kopyaladığınız resmin üstünde onay.** Ekran Görüntüleri'nde bir resme tıklayınca ortasında "Kopyalandı" tiki çıkıyor.
+- **Videolar'da kaydın zamanı yazıyor.** Kartlarda uzun dosya adı yerine "Bugün 14:43" gibi bir başlık var.
+
+## 🐛 Düzeltmeler
+
+- **Kısayollar bazen tutukluk yapıyor, seçim ekranı geç açılıyordu (Windows).** Bilgisayar meşgulken seçim ekranının gelmesi saniyeler sürebiliyor, o sırada basılan kısayollar çalışmıyor gibi görünüyordu. Seçim ekranı artık önceden hazırlanıyor ve basar basmaz açılıyor.
+- **Uzun kaydırmalı yakalamada "Kopyala" hata verebiliyordu (Windows).** Uzun resim panoya yazılırken araya başka bir program girebiliyordu.
+- **Kopyalanamayan ya da kaydedilemeyen resim artık kaybolmuyor.** Disk doluysa ya da panoyu başka bir program tutuyorsa resim Ekran Görüntüleri bölümüne ekleniyor ve bildirim bunu söylüyor.
+- **Bazı kopyalar geçmişe girmiyordu (Windows).** Pano o an başka bir programdaysa kopyaladığınız metin atlanıyordu.
+- **Videolar'da kartlar siyah görünüyordu (Windows).** Küçük resim, süre ve çözünürlük artık geliyor; eski kayıtlarınız da kendiliğinden tamamlanıyor.
+- **Hızlı yapıştır tam ekran uygulamada görünmüyordu (macOS).** Cmd+Shift+V, tam ekran bir uygulamadayken ya da başka bir masaüstündeyken seçiciyi açmıyordu.
+- **Ana pencerenin başlığındaki simge eski kalmıştı.** Güncelleme penceresindeki de düzeldi.
+
+---
+
 # CopyBoard v3.2.3 Release Notes
 
 Güncelleme penceresi yenilendi. Yeni hâlini bir sonraki güncellemede göreceksiniz.

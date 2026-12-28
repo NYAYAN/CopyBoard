@@ -41,6 +41,7 @@ swiftc -O "$HERE/driver.swift" -o "$WORK/driver" || die "driver.swift derlenmedi
 clang -fobjc-arc -framework Foundation -framework CoreGraphics "$HERE/second-display.m" -o "$WORK/second-display" \
   || die "second-display.m derlenmedi"
 export SECOND_DISPLAY="$WORK/second-display" STAND_IN_LOG="$WORK/stand-in.log"
+export PAGE="$WORK/page.png" SCROLL_PAGE="$HERE/../scroll-page.mjs"
 mkdir -p "$WORK/FrontApp.app/Contents/MacOS"
 swiftc -O "$HERE/front-app.swift" -o "$WORK/FrontApp.app/Contents/MacOS/FrontApp" || die "front-app.swift derlenmedi"
 # Kimliğinde "copyboard" geçmemeli: uygulama onu kendisi sanar ve yapıştırmaz (paste.rs `is_self`).

@@ -74,13 +74,14 @@ sınıyor; bu, kullanıcının alacağı **paketin kendisini** kullanıyor:
    github.com'un yerine, yayınlanacak dosyaları yayınlanacakları adreslerden veren küçük
    bir sunucu geçiyor (`test/e2e/prepare.mjs`).
 2. Yeni sürüm kullanılır: hızlı yapıştır (Mac'te tam ekran uygulamada ve ikinci ekranda
-   da), ana pencere ve güncellemeden önceki geçmiş, ekran görüntüsü, metin okuma, video
-   kaydı ve bildirimi, Windows'ta görev çubuğu düğmesi. Kaydedilen her video
-   denetleniyor.
+   da), ana pencere ve güncellemeden önceki geçmiş, ekran görüntüsü, metin okuma,
+   kaydırmalı yakalama, video kaydı ve bildirimi, Windows'ta görev çubuğu düğmesi.
+   Kaydedilen her video denetleniyor; kaydırmalı yakalamada panoya kopyalanan resim,
+   kaydırılan sayfayla satır satır karşılaştırılıyor (`test/e2e/scroll-page.mjs`).
 
-**Sınanmayanlar:** kaydırmalı yakalama, renk kodu alma, görüntüleyici (çizim, kırpma,
-karşılaştırma), favoriler ve notlar, yüzen araç, ayarlar, kayıtta ses. Yeşil sonuç bunlar
-için bir şey söylemez; sürümde bunlardan biri değiştiyse yayından önce elle bakılmalı.
+**Sınanmayanlar:** renk kodu alma, görüntüleyici (çizim, kırpma, karşılaştırma), favoriler
+ve notlar, yüzen araç, ayarlar, kayıtta ses. Yeşil sonuç bunlar için bir şey söylemez;
+sürümde bunlardan biri değiştiyse yayından önce elle bakılmalı.
 
 **Sonuç** koşunun özet sayfasında (Actions → koşu): düşen denetimler tek tek yazıyor.
 Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…` dosyalarında, 14 gün.
@@ -96,6 +97,9 @@ Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…
   git tag -f tauri-vX.Y.Z && git push origin tauri-vX.Y.Z
   ```
 
+* **Kaydırmalı yakalama "sayfanın son … satırı yok" diyorsa** uygulamanın bilinen hatası
+  (`docs/CHECKLIST.md` C7): otomatik kaydırma sayfayı kaybediyor, macOS 26'da şimdiye dek her
+  seferinde. Düzelene dek yayın burada durur; **Re-run failed jobs** çoğu zaman yetmez.
 * **Sınama eskimiş:** bir düğmenin kimliği, varsayılan bir kısayol ya da pencerenin
   düzeni bilerek değişti. `test/e2e/` da aynı değişiklikle güncellenir. (Pencere
   boyutları Rust kaynağından okunuyor, onlar kendiliğinden uyar.)

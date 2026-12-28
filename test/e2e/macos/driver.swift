@@ -203,6 +203,7 @@ let source = CGEventSource(stateID: .hidSystemState)
 enum Key {
     static let v: CGKeyCode = 9
     static let two: CGKeyCode = 19
+    static let four: CGKeyCode = 21
     static let nine: CGKeyCode = 25
     static let eight: CGKeyCode = 28
     static let esc: CGKeyCode = 53
@@ -223,13 +224,15 @@ func mouse(_ type: CGEventType, _ p: CGPoint) {
     e?.post(tap: .cghidEventTap)
 }
 
-/// İmleci götürür, bir insan kadar bekler, BİR KEZ tıklar.
+/// İmleci götürür, bir insan kadar bekler, BİR KEZ tıklar. Düğme, imleç o anda neredeyse orada
+/// bırakılıyor: "Başlat" basılınca imleci kaydırılacak bölgeye taşıyor, `p`de bırakmak onu geri
+/// götürürdü (gerçek farede bırakma imleci taşımaz) ve uygulama kaydıramazdı.
 func click(_ p: CGPoint) {
     mouse(.mouseMoved, p)
     pause(0.3)
     mouse(.leftMouseDown, p)
     pause(0.07)
-    mouse(.leftMouseUp, p)
+    mouse(.leftMouseUp, CGEvent(source: nil)?.location ?? p)
 }
 
 func drag(_ from: CGPoint, _ to: CGPoint) {
@@ -370,12 +373,13 @@ func button(_ id: String, _ seconds: Double = 0) -> CGRect? {
 
 // ── Öndeki uygulama ──────────────────────────────────────────────────────────
 
-func openFront(fullScreen: Bool, onSecond: Bool = false, text: String = "") {
+func openFront(fullScreen: Bool, onSecond: Bool = false, text: String = "", page: String = "") {
     run("/usr/bin/pkill", ["-x", "FrontApp"])
     pause(1)
     try? FileManager.default.removeItem(atPath: frontStatePath)
     run("/usr/bin/open", ["-n", "-a", frontApp, "--args"]
-        + (fullScreen ? ["--full-screen"] : []) + (onSecond ? ["--second-display"] : []) + (text.isEmpty ? [] : ["--text", text]))
+        + (fullScreen ? ["--full-screen"] : []) + (onSecond ? ["--second-display"] : [])
+        + (text.isEmpty ? [] : ["--text", text]) + (page.isEmpty ? [] : ["--page", page]))
     let ready = waitFor(15) { frontHasFocus() && (!fullScreen || frontIsFullScreen()) }
     pause(1.5) // masaüstü geçiş animasyonu
     say("öndeki uygulama: hazır=\(ready) tam ekran=\(frontIsFullScreen()) odak=\(frontHasFocus())")
@@ -526,11 +530,18 @@ func passCaptureReminder() {
     pause(1)
 }
 
+func inGallery() -> Int {
+    ((try? FileManager.default.contentsOfDirectory(atPath: dataDir + "/screenshots")) ?? []).filter { $0.hasSuffix(".png") }.count
+}
+/// "Kopyala"dan sonra: ekran kullanıcıya dönmeli, resim galeriye BİR KEZ girmeli.
+func checkAfterCopy(_ what: String, _ galleryBefore: Int) {
+    check(waitFor(3) { overlay(screen) == nil }, "\(what): seçim ekranı kapandı")
+    pause(1)
+    check(inGallery() - galleryBefore == 1, "\(what): galeriye bir kez eklendi (\(inGallery() - galleryBefore))")
+}
+
 /// Bölge seç → Kopyala: panoda tam o bölgenin resmi olmalı, karartması olmadan.
 func takeScreenshot() {
-    func inGallery() -> Int {
-        ((try? FileManager.default.contentsOfDirectory(atPath: dataDir + "/screenshots")) ?? []).filter { $0.hasSuffix(".png") }.count
-    }
     openFront(fullScreen: false)
     let before = NSPasteboard.general.changeCount
     let filed = inGallery()
@@ -556,9 +567,7 @@ func takeScreenshot() {
     // Bölge sınama penceresinin beyaz sayfası; seçim ekranının karartması karışsaydı gri çıkardı.
     let middle = image?.colorAt(x: w / 2, y: h / 2)?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
     check(middle > 0.95, String(format: "ekran görüntüsü: renkler doğru, karartma karışmamış (parlaklık %.2f)", middle))
-    check(waitFor(3) { overlay(screen) == nil }, "ekran görüntüsü: seçim ekranı kapandı")
-    pause(1)
-    check(inGallery() - filed == 1, "ekran görüntüsü: galeriye bir kez eklendi (\(inGallery() - filed))")
+    checkAfterCopy("ekran görüntüsü", filed)
 }
 
 /// Ekrandaki yazı panoya metin olarak gelmeli: dil dosyaları pakette ve okunuyor.
@@ -576,6 +585,58 @@ func readText() {
     screenshot("metin okuma")
     let text = NSPasteboard.general.string(forType: .string) ?? ""
     check(text.contains("2468") && text.lowercased().contains("tarama"), "metin okuma: ekrandaki yazı panoya geldi (\(text.debugDescription))")
+}
+
+/// Bölge seç → Başlat: sayfayı uygulama kendisi kaydırıyor, sonuna varınca bitiriyor. Kopyalanan
+/// resim, sayfanın satır satır aynısı olmalı.
+func captureScrolling() {
+    let what = "kaydırmalı yakalama"
+    let margin = 10.0
+    let page = environment["PAGE"] ?? ""
+    openFront(fullScreen: false, page: page)
+    guard let v = front()["view"] as? [Double], v.count == 4 else {
+        check(false, "\(what): sayfa açıldı")
+        return
+    }
+    let before = NSPasteboard.general.changeCount
+    let filed = inGallery()
+    let ended = count("kaydırma bitti")
+    guard openOverlay(what, Key.four, on: screen) else { return }
+    drag(CGPoint(x: v[0] + margin, y: v[1] + margin), CGPoint(x: v[0] + v[2] - margin, y: v[1] + v[3] - margin))
+    pause(0.6)
+    guard let start = button("btn-start", 8) else {
+        check(false, "\(what): Başlat düğmesi bulundu")
+        press(Key.esc)
+        return
+    }
+    click(center(start))
+    pause(2)
+    screenshot("kaydirmali suruyor")
+    let done = waitFor(60) { count("kaydırma bitti") > ended }
+    let how = appLog().components(separatedBy: "kaydırma bitti: ").last?.split(separator: "\n").first ?? ""
+    check(done, "\(what): kendisi kaydırdı ve bitirdi (\(done ? how : "bitmedi"))")
+    pause(2) // araç çubuğu sonucun altına taşınıyor; düğmenin yeni yeri okunmalı
+    let copyButton = done ? button("btn-copy", 8) : nil
+    screenshot("kaydirmali sonuc")
+    guard let copyButton else {
+        check(false, "\(what): Kopyala düğmesi bulundu")
+        press(Key.esc)
+        return
+    }
+    click(center(copyButton))
+    waitFor(30) { NSPasteboard.general.changeCount != before && toast() != nil }
+    pause(0.6) // kart kayarak giriyor
+    let card = toast() ?? screen
+    let said = texts(screenshot("kaydirmali kopyalandi"), in: card)
+    check(find("Resim Kopyaland", in: said) != nil, "\(what): \"Resim Kopyalandı\" dedi (\(joined(said)))")
+    var result = (ok: false, text: "panoda resim yok")
+    if let png = NSPasteboard.general.data(forType: .png) {
+        let file = output + "/kaydirmali.png"
+        try? png.write(to: URL(fileURLWithPath: file))
+        result = run("/usr/bin/env", ["node", environment["SCROLL_PAGE"] ?? "", "compare", page, file, "\(Int(margin))"])
+    }
+    check(result.ok, "\(what): Kopyala, sayfanın tamamını panoya koydu (\(result.text.trimmingCharacters(in: .whitespacesAndNewlines)))")
+    checkAfterCopy(what, filed)
 }
 
 /// Bir bölgeyi `seconds` saniye kaydeder; bildirim çıkınca yerini döner.
@@ -759,6 +820,7 @@ quickPaste("sonradan tam ekran", "sonradan tam ekrandan")
 passCaptureReminder()
 takeScreenshot()
 readText()
+captureScrolling()
 recordVideos()
 useSecondDisplay()
 checkVideoFiles()

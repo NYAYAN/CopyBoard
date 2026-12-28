@@ -1,7 +1,8 @@
 # TAURI paket sınaması — paketleri kullanıcının yaşayacağı sırayla dener:
 #
 #   önceki yayın kurulu → açılışta güncellemeyi öneriyor → "Güncelle" → yeni sürümle açılıyor
-#   → hızlı yapıştır, ana pencere, ekran görüntüsü, metin okuma, video kaydı, bildirim
+#   → hızlı yapıştır, ana pencere, ekran görüntüsü, metin okuma, kaydırmalı yakalama,
+#     video kaydı, bildirim
 #
 # Gerçek tuş ve fareyle, GitHub'ın Mac ve Windows makinelerinde. Yayından ÖNCE koşuyor:
 # release-tauri.yml paketledikten sonra bunu çağırıyor, geçmezse yayın işi hiç başlamıyor.

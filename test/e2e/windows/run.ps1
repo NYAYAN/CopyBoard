@@ -49,6 +49,8 @@ public static class Native {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, uint i, StringBuilder s, int n, uint f);
     [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr menu, uint i, out RECT r);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
@@ -108,10 +110,24 @@ public static class Native {
         foreach (var k in keys) { keybd_event(k, (byte)MapVirtualKey(k, 0), 0, UIntPtr.Zero); Thread.Sleep(40); }
         for (int i = keys.Length - 1; i >= 0; i--) { keybd_event(keys[i], (byte)MapVirtualKey(keys[i], 0), 2, UIntPtr.Zero); Thread.Sleep(40); }
     }
+
+    static Thread watcher;
+    static volatile bool watching;
+    static int looks;
+
+    /// Panoya bakıp duran ikinci bir program: pano geçmişi, uzak masaüstü, Office böyle yapıyor.
+    public static void WatchClipboard() {
+        watching = true; looks = 0;
+        watcher = new Thread(() => {
+            while (watching) { if (OpenClipboard(IntPtr.Zero)) { looks++; CloseClipboard(); } Thread.Sleep(5); }
+        }) { IsBackground = true };
+        watcher.Start();
+    }
+    public static int StopWatching() { watching = false; watcher.Join(); return looks; }
 }
 '@
 $ctrl = 0x11; $shift = 0x10; $alt = 0x12; $esc = 0x1B
-$keyV = 0x56; $key2 = 0x32; $key8 = 0x38; $key9 = 0x39
+$keyV = 0x56; $key2 = 0x32; $key4 = 0x34; $key8 = 0x38; $key9 = 0x39
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 
 # ── Sonuçlar ─────────────────────────────────────────────────────────────────
@@ -214,12 +230,12 @@ function Get-Front {
         try { return Get-Content $frontState -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json } catch { Start-Sleep -Milliseconds 50 }
     }
 }
-function Open-Front($text = '') {
+function Open-Front($text = '', $page = '') {
     if ($script:front -and -not $script:front.HasExited) { Stop-Process $script:front -Force; $script:front.WaitForExit() }
     Remove-Item $frontState -ErrorAction SilentlyContinue
     # -NoNewWindow: `-WindowStyle Hidden` formun kendisini de gizliyor.
     $script:front = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList @(
-        '-NoProfile', '-STA', '-File', "`"$PSScriptRoot/front-app.ps1`"", '-State', "`"$frontState`"", '-Text', "`"$text`"")
+        '-NoProfile', '-STA', '-File', "`"$PSScriptRoot/front-app.ps1`"", '-State', "`"$frontState`"", '-Text', "`"$text`"", '-Page', "`"$page`"")
     $null = Wait-Until 20 { Test-Path $frontState }
     # Arka plandaki sürecin penceresi kendiliğinden öne geçemiyor; kullanıcı gibi tıklanıyor.
     $w = Get-Front
@@ -345,11 +361,20 @@ function Open-Overlay($what, $key) {
     return $shown
 }
 
+function Get-GalleryCount { @(Get-ChildItem $galleryDir -Filter *.png -ErrorAction SilentlyContinue).Count }
+# "Kopyala"dan sonra: ekran kullanıcıya dönmeli, resim panoya ve galeriye BİR KEZ gitmeli.
+function Test-AfterCopy($what, $galleryBefore) {
+    Add-Check (Wait-Until 3 { -not (Get-Overlay) }) "${what}: seçim ekranı kapandı"
+    Add-Check (Test-ClipboardStill) "${what}: panoya bir kez yazıldı"
+    $added = (Get-GalleryCount) - $galleryBefore
+    Add-Check ($added -eq 1) "${what}: galeriye bir kez eklendi ($added)"
+}
+
 # Bölge seç → Kopyala: panoda tam o bölgenin resmi olmalı, karartması olmadan.
 function Test-Screenshot {
     Open-Front
     Set-Clipboard 'bos'
-    $gallery = @(Get-ChildItem $galleryDir -Filter *.png -ErrorAction SilentlyContinue).Count
+    $gallery = Get-GalleryCount
     if (-not (Open-Overlay 'ekran görüntüsü' $key9)) { return }
     $x = [int]($screen.Width * 0.2); $y = [int]($screen.Height * 0.3)
     $w = [int]($screen.Width * 0.35); $h = [int]($screen.Height * 0.3)
@@ -363,10 +388,7 @@ function Test-Screenshot {
     # Bölge sınama penceresinin beyaz sayfası; seçim ekranının karartması karışsaydı gri çıkardı.
     $light = if ($image) { $image.GetPixel([int]($image.Width / 2), [int]($image.Height / 2)).GetBrightness() } else { 0 }
     Add-Check ($light -gt 0.95) ('ekran görüntüsü: renkler doğru, karartma karışmamış (parlaklık {0:n2})' -f $light)
-    Add-Check (Wait-Until 3 { -not (Get-Overlay) }) 'ekran görüntüsü: seçim ekranı kapandı'
-    Add-Check (Test-ClipboardStill) 'ekran görüntüsü: panoya bir kez yazıldı'
-    $added = @(Get-ChildItem $galleryDir -Filter *.png -ErrorAction SilentlyContinue).Count - $gallery
-    Add-Check ($added -eq 1) "ekran görüntüsü: galeriye bir kez eklendi ($added)"
+    Test-AfterCopy 'ekran görüntüsü' $gallery
 }
 
 # Ekrandaki yazı panoya metin olarak gelmeli: dil dosyaları pakette ve okunuyor.
@@ -381,6 +403,48 @@ function Test-ReadText {
     $text = $script:text
     Add-Check ($text -match '2468' -and $text -match 'tarama') "metin okuma: ekrandaki yazı panoya geldi ($text)"
     Add-Check (Test-ClipboardStill) 'metin okuma: bir kez çalıştı (pano sonradan değişmedi)'
+}
+
+# Bölge seç → Başlat: sayfayı uygulama kendisi kaydırıyor, sonuna varınca bitiriyor. Kopyalanan
+# resim, sayfanın satır satır aynısı olmalı.
+function Test-ScrollCapture {
+    $what = 'kaydırmalı yakalama'; $margin = 10
+    Open-Front -Page "$Work/page.png"
+    Set-Clipboard 'bos'
+    $gallery = Get-GalleryCount; $ended = Get-LogCount 'kaydırma bitti'
+    if (-not (Open-Overlay $what $key4)) { return }
+    $v = (Get-Front).view
+    [Native]::Drag($v.x + $margin, $v.y + $margin, $v.x + $v.width - $margin, $v.y + $v.height - $margin)
+    $start = Wait-Element 8 -Id btn-start
+    if (-not $start) { Add-Check $false "${what}: Başlat düğmesi bulundu"; [Native]::Press($esc); return }
+    Invoke-Click $start
+    Start-Sleep 2
+    Save-Screenshot 'kaydirmali-suruyor'
+    $done = Wait-Until 60 { (Get-LogCount 'kaydırma bitti') -gt $ended }
+    $how = if ($done) { @([regex]::Matches((Get-AppLog), 'kaydırma bitti: ([^\r\n]*)'))[-1].Groups[1].Value } else { 'bitmedi' }
+    Add-Check $done "${what}: kendisi kaydırdı ve bitirdi ($how)"
+    # Bitince araç çubuğu sonucun altına taşınıyor ama yeni yeri erişilebilirlik ağacına geç
+    # yansıyor: hemen okunan yer "Kaydet"in üstüne düşüyordu.
+    Start-Sleep 2
+    $copy = if ($done) { Wait-Element 8 -Id btn-copy }
+    Save-Screenshot 'kaydirmali-sonuc'
+    if (-not $copy) { Add-Check $false "${what}: Kopyala düğmesi bulundu"; [Native]::Press($esc); return }
+
+    # Kopyalarken panoya bakan ikinci bir program da var. Pano uzun resimde o arada elden
+    # gidiyordu ve "Kopyala" hata veriyordu (A26).
+    [Native]::WatchClipboard()
+    Invoke-Click $copy
+    $null = Wait-Until 30 { -not (Get-Overlay) }
+    $said = Test-Text 'Resim Kopyalandı'
+    Save-Screenshot 'kaydirmali-kopyalandi'
+    Say "    bu sırada pano $([Native]::StopWatching()) kez açılıp kapatıldı"
+    Add-Check $said "${what}: `"Resim Kopyalandı`" dedi"
+    $file = "$Out/kaydirmali.png"
+    $null = Wait-Until 6 { $script:image = Get-ClipboardImage; $null -ne $script:image }
+    $same = 'panoda resim yok'
+    if ($script:image) { $script:image.Save($file); $same = node "$PSScriptRoot/../scroll-page.mjs" compare "$Work/page.png" $file $margin }
+    Add-Check ($script:image -and $LASTEXITCODE -eq 0) "${what}: Kopyala, sayfanın tamamını panoya koydu ($same)"
+    Test-AfterCopy $what $gallery
 }
 
 # Bir bölgeyi `$seconds` saniye kaydeder; kaydedilip bildirimi çıktıysa $true.
@@ -457,7 +521,7 @@ function Test-Videos {
 Say "ekran $($screen.Width)x$($screen.Height)"
 try {
     if (Update-FromInstalled) {
-        foreach ($test in 'Test-Taskbar', 'Test-QuickPaste', 'Test-MainWindow', 'Test-Screenshot', 'Test-ReadText', 'Test-Videos') {
+        foreach ($test in 'Test-Taskbar', 'Test-QuickPaste', 'Test-MainWindow', 'Test-Screenshot', 'Test-ReadText', 'Test-ScrollCapture', 'Test-Videos') {
             # Birinin düşmesi ötekileri durdurmasın.
             try { & $test } catch { Save-Screenshot 'beklenmedik-hata'; Add-Check $false "${test}: $($_.Exception.Message)"; [Native]::Press($esc) }
         }

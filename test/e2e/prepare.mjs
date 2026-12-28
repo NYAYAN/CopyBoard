@@ -11,12 +11,14 @@
 //      adreslerden veriyor. Önceki sürüm hiç değiştirilmeden, yayından sonra ne yaşayacaksa
 //      onu yaşıyor. (Güncelleyici işletim sisteminin güvendiği sertifikaları kabul ediyor:
 //      reqwest + rustls-platform-verifier.)
+//   4. SAYFA. Kaydırmalı yakalamada kaydırılacak resim (scroll-page.mjs).
 //
 // Makineye kök sertifika ekleyip hosts dosyasını değiştiriyor; bu yüzden yalnız Actions'ta
 // koşuyor, geliştiricinin kendi makinesinde duruyor.
 //
 // Kullanım: node test/e2e/prepare.mjs <iş klasörü> (--built <paketler> | --published X.Y.Z)
-// Çıktı:    <iş>/release, <iş>/previous, <iş>/stand-in.log; E2E_OLD ve E2E_NEW ortam değişkenleri
+// Çıktı:    <iş>/release, <iş>/previous, <iş>/page.png, <iş>/stand-in.log; E2E_OLD ve E2E_NEW
+//           ortam değişkenleri
 
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
@@ -170,6 +172,9 @@ if (seen !== version) {
   console.error(readFileSync(join(work, "stand-in.log"), "utf8"));
   fail(`GitHub'ın yerine geçen sunucu ${version} sürümünü vermiyor: ${seen}`);
 }
+
+// ── 4. Kaydırılacak sayfa ────────────────────────────────────────────────────
+run(process.execPath, [join(here, "scroll-page.mjs"), "make", join(work, "page.png")]);
 
 appendFileSync(process.env.GITHUB_ENV, `E2E_OLD=${previous.version}\nE2E_NEW=${version}\n`);
 console.log(`Hazır: kurulu sürüm ${previous.version}, sınanan ${version} (${source === "--published" ? "yayındaki" : "bu derleme"}).`);

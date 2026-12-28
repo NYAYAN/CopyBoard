@@ -1,15 +1,61 @@
 // Kullanıcının önünde duran uygulamanın yerine geçer: yazı alanı olan bir pencere, istenirse
-// tam ekran (kendi masaüstünde). Durumunu saniyede on kez dosyaya yazıyor; driver.swift odağın
-// kaçıp kaçmadığını ve yapıştırılan metnin gelip gelmediğini oradan okuyor.
+// tam ekran (kendi masaüstünde) ya da tekerlekle kayan bir sayfa. Durumunu saniyede on kez dosyaya
+// yazıyor; driver.swift odağın kaçıp kaçmadığını, yapıştırılan metnin gelip gelmediğini ve
+// içeriğin ekrandaki yerini oradan okuyor.
 //
-// --full-screen, --second-display, --text <pencerede hazır duracak yazı>
+// --full-screen, --second-display, --text <pencerede hazır duracak yazı>, --page <sayfa.png>
 import AppKit
 
 let arguments = CommandLine.arguments
+func option(_ name: String) -> String? {
+    arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+}
+
+/// Kayan sayfa (bkz. scroll-page.mjs): üst çubuğu sabit, kalanı altından kayıyor.
+final class PageView: NSView {
+    let image: CGImage
+    let bar: CGFloat = 40
+    let step: CGFloat = 40
+    var scrolled: CGFloat = 0
+
+    init(_ path: String) {
+        let file = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!
+        image = CGImageSourceCreateImageAtIndex(file, 0, nil)!
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func scrollWheel(with event: NSEvent) {
+        let moved = scrolled - (event.scrollingDeltaY * step).rounded()
+        scrolled = min(max(0, moved), CGFloat(image.height) - bounds.height)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.interpolationQuality = .none
+        /// Sayfanın `top`tan başlayan `height` satırı, pencerenin `y`sine.
+        func put(_ top: CGFloat, _ height: CGFloat, at y: CGFloat) {
+            let rows = CGRect(x: 0, y: top, width: CGFloat(image.width), height: height)
+            guard let part = image.cropping(to: rows) else { return }
+            context.saveGState()
+            context.translateBy(x: 0, y: y + height) // CGImage aşağıdan yukarı çiziliyor
+            context.scaleBy(x: 1, y: -1)
+            context.draw(part, in: CGRect(origin: .zero, size: rows.size))
+            context.restoreGState()
+        }
+        put(0, bar, at: 0)
+        put(bar + scrolled, bounds.height - bar, at: bar)
+    }
+}
 
 final class FrontApp: NSObject, NSApplicationDelegate {
     var window: NSWindow!
-    var text: NSTextView!
+    var text: NSTextView?
     var losses = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -33,13 +79,19 @@ final class FrontApp: NSObject, NSApplicationDelegate {
         window.title = "Sinama penceresi"
         window.collectionBehavior = [.fullScreenPrimary]
         window.isReleasedWhenClosed = false
-        let scroll = NSTextView.scrollableTextView()
-        text = (scroll.documentView as! NSTextView)
-        text.isRichText = false
-        text.font = NSFont.systemFont(ofSize: 26)
-        window.contentView = scroll
-        if let i = arguments.firstIndex(of: "--text"), i + 1 < arguments.count {
-            text.string = "\n" + arguments[i + 1] // başlık çubuğundan uzakta, ikinci satırda
+        if let page = option("--page") {
+            window.contentView = PageView(page)
+            // En üste: seçimin altındaki düğmeler Dock'un üstüne gelirse Dock, simgenin adını
+            // pencerenin üstünde gösterip bırakıyor ve etiket yakalanan resme giriyor.
+            window.setFrameTopLeftPoint(NSPoint(x: 60, y: NSScreen.screens[0].visibleFrame.maxY))
+        } else {
+            let scroll = NSTextView.scrollableTextView()
+            let field = scroll.documentView as! NSTextView
+            field.isRichText = false
+            field.font = NSFont.systemFont(ofSize: 26)
+            if let ready = option("--text") { field.string = "\n" + ready } // başlık çubuğundan uzakta, ikinci satırda
+            window.contentView = scroll
+            text = field
         }
         if arguments.contains("--second-display"), NSScreen.screens.count > 1 {
             let s = NSScreen.screens[1].visibleFrame
@@ -48,7 +100,7 @@ final class FrontApp: NSObject, NSApplicationDelegate {
                 display: true)
         }
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(text)
+        window.makeFirstResponder(text ?? window.contentView)
         NSApp.activate(ignoringOtherApps: true)
 
         if arguments.contains("--full-screen") {
@@ -60,12 +112,16 @@ final class FrontApp: NSObject, NSApplicationDelegate {
     func applicationDidResignActive(_ notification: Notification) { losses += 1 }
 
     func writeState() {
+        let content = window.contentView!
+        let area = window.convertToScreen(content.convert(content.bounds, to: nil))
+        let top = NSScreen.screens[0].frame.maxY - area.maxY // fare olayları yukarıdan sayıyor
         let state: [String: Any] = [
             "active": NSApp.isActive,
             "key": window.isKeyWindow,
             "fullScreen": window.styleMask.contains(.fullScreen),
-            "text": text.string,
+            "text": text?.string ?? "",
             "losses": losses,
+            "view": [area.minX, top, area.width, area.height],
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state) {
             try? data.write(to: URL(fileURLWithPath: "/tmp/copyboard-e2e-front.json"), options: .atomic)

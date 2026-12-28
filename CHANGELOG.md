@@ -1,3 +1,16 @@
+# CopyBoard v3.3.1 Release Notes
+
+İlk ekran görüntüsünde ekranın beyaz kalması ve kaydırmalı yakalamanın eksik ya da hatalı çıkması düzeltildi.
+
+## 🐛 Düzeltmeler
+
+- **İlk ekran görüntüsünde ekran beyaz kalabiliyordu (Windows).** Uygulama açıldıktan sonraki ilk çekimde ekran bembeyaz oluyor, kapatıp yeniden alınca düzeliyordu.
+- **Otomatik kaydırma sayfayı kaybedebiliyordu.** Kaydırmalı yakalamada resimde bazen yalnız sayfanın başı kalıyor, uygulama yine de "Resim Kopyalandı" diyordu.
+- **Kaydırmalı resme yanlış bir şerit girebiliyordu.** Tepesinde boşluk olan sayfalarda resmin başına başka bir yerden parça geliyordu. Windows'ta bir bölüm bazen iki kez çıkıyor, o kadar satır da eksik kalıyordu.
+- **Video için seçilen alanın çerçevesi çok kalındı.** Artık ekran görüntüsü alırkenki kadar ince.
+
+---
+
 # CopyBoard v3.3.0 Release Notes
 
 Çektiğiniz videonun nerede olduğunu artık bildirim gösteriyor; Windows'ta kısayollar ve seçim ekranı beklemeden açılıyor.

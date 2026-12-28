@@ -11,7 +11,7 @@
 // search is a 1-D sequence match instead of 2-D template matching. Only the profile of the
 // base frame is retained, never the frame itself.
 //
-// Three things make real pages hard, and each has a defence here:
+// Four things make real pages hard, and each has a defence here:
 //   - Sticky headers/footers don't move with the content. Left in the match band they bias
 //     every score toward "no scroll"; appended blindly they stripe the output with repeats.
 //     measureStatic() finds them and both the band and the append window exclude them.
@@ -21,6 +21,10 @@
 //   - Scrolling faster than the region is tall leaves no overlap at all. That frame is
 //     rejected and the base is HELD, so the capture recovers as soon as the content comes
 //     back into range instead of silently splicing across the gap.
+//   - A frame can be caught while the page is being painted: new rows above some line, the
+//     picture before below it. Next to a whole frame it is left out at once. Often only the
+//     frame AFTER it can tell (confirm); what the half painted one gave is taken back then,
+//     so nothing has to wait for the check.
 
 export const DEFAULTS = {
     // Row profile
@@ -202,6 +206,7 @@ function bandScore(base, cur, offset, top, bottom, rowStep, colStep) {
 /// Satır başına doku: kolonların satır ortalamasından ortalama mutlak sapması.
 /// Düz (boş) satırda ~0, metin/görsel satırında belirgin.
 function rowEnergies(profile) {
+    if (profile.energies) return profile.energies;
     const s = profile.cols, h = profile.height, d = profile.data;
     const out = new Float32Array(h);
     for (let y = 0; y < h; y++) {
@@ -216,7 +221,7 @@ function rowEnergies(profile) {
         }
         out[y] = dev / s;
     }
-    return out;
+    return (profile.energies = out);
 }
 
 /// Bir ofsetin iki ölçüsü tek geçişte: ortalama fark (eski ölçüt) ve uzlaşı
@@ -245,16 +250,22 @@ function offsetStats(base, cur, offset, top, bottom, energy, informativeTotal, o
     };
 }
 
-// Mean |difference| between two rows AT THE SAME y — the test for "this row did not move".
-function rowDistance(base, cur, y) {
+// Mean |difference| between cur.row[y] and base.row[y + offset]. With no offset it is the test
+// for "this row did not move".
+function rowDistance(base, cur, y, offset = 0) {
     const s = cur.cols;
-    const ai = y * s;
+    const ai = y * s, bi = (y + offset) * s;
     let sum = 0;
     for (let i = 0; i < s; i++) {
-        const d = cur.data[ai + i] - base.data[ai + i];
+        const d = cur.data[ai + i] - base.data[bi + i];
         sum += d < 0 ? -d : d;
     }
     return sum / s;
+}
+
+// The largest scroll a band of this height can still be matched across.
+function maxShiftOf(bandRows, o) {
+    return Math.min(Math.floor(bandRows * o.maxScrollPct), bandRows - o.minOverlapRows);
 }
 
 // How far the content moved between two profiles, as a ranked candidate list.
@@ -271,7 +282,7 @@ export function findOffset(base, cur, band, opts = {}) {
     const o = { ...DEFAULTS, ...opts };
     const { top, bottom } = band;
     const bandRows = bottom - top;
-    const maxShift = Math.min(Math.floor(bandRows * o.maxScrollPct), bandRows - o.minOverlapRows);
+    const maxShift = maxShiftOf(bandRows, o);
     if (maxShift < o.minScroll) return { candidates: [], reason: 'band-too-short' };
 
     const prior = (d) => o.overlapPenalty * (Math.abs(d) / bandRows);
@@ -350,6 +361,92 @@ export function measureStatic(base, cur, opts = {}) {
     return { header: Math.min(header, cap), footer: Math.min(footer, cap) };
 }
 
+// The rows of `cur` that `base` shows as well, `offset` further down, and that can tell anything
+// at all; and which of them agree. Only rows `from`..`to` of `cur` when those are given.
+function compareRows(base, cur, offset, { top, bottom }, o, from = top, to = bottom) {
+    const inBase = rowEnergies(base), inCur = rowEnergies(cur);
+    const rows = [], agrees = [];
+    let good = 0;
+    for (let y = Math.max(from, top - offset); y < Math.min(to, bottom - offset); y++) {
+        if (Math.max(inCur[y], inBase[y + offset]) < o.rowEnergyMin) continue;
+        const same = rowDistance(base, cur, y, offset) <= o.agreeScore;
+        rows.push(y);
+        agrees.push(same);
+        if (same) good++;
+    }
+    return { rows, agrees, good };
+}
+
+// Where does `cur` have these rows of `base`? Returns the offset, NaN when it has them nowhere.
+// `around` is where to look, `except` the one offset known to be wrong. A couple of dozen rows
+// are enough to tell, and most places are ruled out by the first few.
+function findRows(base, rows, cur, { top, bottom }, around, except, o) {
+    const step = Math.ceil(rows.length / 24);
+    const probe = rows.filter((_, i) => i % step === 0);
+    const reach = maxShiftOf(bottom - top, o);
+    let where = NaN, most = 0;
+    for (let d = around - reach; d <= around + reach; d++) {
+        if (d === except) continue;
+        let seen = 0, same = 0;
+        for (const y of probe) {
+            if (y - d < top || y - d >= bottom) continue;
+            seen++;
+            if (rowDistance(base, cur, y - d, d) <= o.agreeScore) same++;
+            else if (seen - same > probe.length * 0.2) break;
+        }
+        if (seen < probe.length / 3 || same < seen * 0.8 || same / seen <= most) continue;
+        where = d;
+        most = same / seen;
+    }
+    return where;
+}
+
+// Do the two frames show ONE picture of the page, `offset` apart? A frame can be caught while the
+// page is being painted: the rows on one side of some line are new, those on the other side still
+// belong to the picture before (or are blank, not painted at all yet). Against any whole frame
+// the two sides then lie at different offsets.
+//
+// Returns null when the frames agree, otherwise the rows of `base` that `cur` contradicts, and
+//   upper  — whether they are above the line or below it;
+//   old    — `cur` still has the picture before it there, the one `lastAt` rows from the base;
+//   blank  — `base` has nothing there;
+//   offset — where else `cur` has them (NaN: nowhere).
+// Which of the two is the half painted one may take a third frame to tell, see confirm. What
+// merely changes on its own, a video or a highlight under the pointer, is none of these.
+function otherHalf(base, cur, offset, lastAt, band, o) {
+    const { rows, agrees, good } = compareRows(base, cur, offset, band, o);
+
+    // The line that best parts the rows that agree from those that do not, either way up.
+    const n = rows.length;
+    let best = good, first = 0, last = 0, stray = 0;      // rows[first..last) are contradicted
+    for (let i = 0, above = 0; i < n; above += agrees[i++]) {
+        const below = good - above;
+        if (above + (n - i) - below > best) { best = above + (n - i) - below; first = i; last = n; stray = below; }
+        if (i - above + below > best) { best = i - above + below; first = 0; last = i; stray = above; }
+    }
+    const odd = last - first;
+    if (!odd || stray > odd * 0.4 || good - stray < (n - odd) * 0.6 || n - odd < o.minInformativeRows / 2) return null;
+
+    const half = { from: rows[first] + offset, to: rows[last - 1] + offset + 1, upper: !first, offset: NaN };
+    const written = writtenRows(base, half, o);
+    half.blank = written.length < odd * 0.2;
+    half.old = lastAt !== offset && share(base, cur, lastAt, band, o, rows[first], rows[last - 1] + 1) >= 0.8;
+    if (!half.blank) half.offset = findRows(base, written, cur, band, offset, offset, o);
+    return half.old || half.blank || !Number.isNaN(half.offset) ? half : null;
+}
+
+// Which part of those rows agrees; NaN when there are none to compare.
+function share(base, cur, offset, band, o, from, to) {
+    const { rows, good } = compareRows(base, cur, offset, band, o, from, to);
+    return rows.length ? good / rows.length : NaN;
+}
+
+// The rows of `from`..`to` that have something on them.
+function writtenRows(profile, { from, to }, o) {
+    const energies = rowEnergies(profile);
+    return Array.from({ length: to - from }, (_, i) => from + i).filter((y) => energies[y] >= o.rowEnergyMin);
+}
+
 // Incremental stitcher. Feed it frames; it tells you which rows to keep and at which end.
 //
 // The captured page is tracked as an INTERVAL in absolute page coordinates rather than as a
@@ -361,7 +458,12 @@ export function measureStatic(base, cur, opts = {}) {
 //
 // Decisions:
 //   'need-more' — first frame, nothing to compare against yet
-//   'idle'      — matched, but the content hasn't moved far enough to commit
+//   'idle'      — matched, but the content hasn't moved far enough to commit; with `half` it
+//                 has, but the frame looks half painted and was left out. The whole one follows
+//                 at once. Should nothing follow, push the same frame once more, with `again`: a
+//                 picture that stays is no half painted one. `rest` names the ends of the strip
+//                 whose sticky rows should be taken from this frame instead: the page stands
+//                 where they were taken, and what was blank then is painted now.
 //   'seen'      — moved, and every row of it is already captured (scrolled back over)
 //   'append'    — take `add.height` rows from THIS frame starting at `add.top`, and put them
 //                 at `add.side` ('bottom' or 'top') of what you have. On the very first
@@ -369,6 +471,10 @@ export function measureStatic(base, cur, opts = {}) {
 //                 from the PREVIOUS frame.
 //   'reject'    — no confident match; the base is held so the capture can recover
 //   'full'      — the output cap was reached; stop capturing
+//
+// Any of them may carry `undo`: the frame before turned out to be half painted. Its `base` and
+// `add` have to be taken off the strip again, and the frame before THAT one is the base again,
+// `offset` further back. It comes first: the rest of the decision already builds on it.
 //
 // Sticky chrome is NOT part of the strip. The caller places the header above it and the
 // footer below it once, when composing — see headerHeight/footerHeight. Baking the header
@@ -392,6 +498,9 @@ export function createStitcher(opts = {}) {
     let sticky = { header: 0, footer: 0 };
     let stickyKnown = false;
     let gaps = 0;                    // rejections after the capture started = possible loss
+    let halves = 0;                  // half painted frames seen through
+    let lastAt = 0;                  // where the last frame was, seen from the base; NaN: unknown
+    let unproven = null;             // what the base frame changed, until a later one confirms it
 
     // Absolute coordinates. `pos` is where the CURRENT base frame's content top sits;
     // [capLo, capHi) is everything captured so far.
@@ -404,6 +513,7 @@ export function createStitcher(opts = {}) {
     const bandHeight = () => contentBottom() - contentTop();
     const chromeRows = () => sticky.header + sticky.footer;
     const capturedRows = () => capHi - capLo;
+    const reach = () => Math.max(0, maxShiftOf(matchBand().bottom - matchBand().top, o));
 
     // Conservative middle band until sticky chrome has been measured: chrome sits at the
     // very edges, so the middle is clean even when we don't yet know how deep it goes.
@@ -426,18 +536,169 @@ export function createStitcher(opts = {}) {
     }
 
     const decide = (status, extra = {}) => ({
-        status, offset: 0, score: Infinity, base: null, add: null, reason: null,
+        status, offset: 0, score: Infinity, base: null, add: null, undo: null, rest: [], reason: null,
         sticky, ...extra
     });
 
-    // `opts.hint`: çağıranın BEKLEDİĞİ ofset. Otomatik kaydırmada tekerleği biz
-    // çevirdiğimiz için ne kadar kaydığını yaklaşık biliyoruz; belirsiz bir karede bu
-    // bilgi tahmin değil DOĞRULAMA sağlıyor.
+    // Everything a frame changes when it becomes the base.
+    const save = () => ({ baseProfile, pos, capLo, capHi, commits, started, lastOffset, sticky, stickyKnown });
+    const restore = (s) => {
+        ({ baseProfile, pos, capLo, capHi, commits, started, lastOffset, sticky, stickyKnown } = s);
+    };
+
+    // The rows in which a frame can contradict the base. Sticky rows cannot; but what the FIRST
+    // two frames called sticky may be the old half of a half painted one, so there the new
+    // frame has a say as well.
+    function provenBand(profile) {
+        if (unproven.was.started) return matchBand();
+        const again = measureStatic(unproven.was.baseProfile, profile, o);
+        return {
+            top: Math.min(sticky.header, again.header),
+            bottom: frameHeight - Math.min(sticky.footer, again.footer)
+        };
+    }
+
+    // Do these rows differ from the base only where that was still blank? Elsewhere it is the page
+    // that has moved, by less than the rows between the bars can tell.
+    function filledIn(profile, from, to) {
+        const energies = rowEnergies(baseProfile);
+        let filled = false;
+        for (let y = from; y < to; y++) {
+            if (rowDistance(baseProfile, profile, y) <= o.stickyTolerance) continue;
+            if (energies[y] >= o.rowEnergyMin) return false;
+            filled = true;
+        }
+        return filled;
+    }
+
+    // The base has not been confirmed yet and this frame is the one that can do it; `found` is
+    // where it lies seen from the base. The witness is the frame before the base, known to be
+    // whole. Returns `found`, corrected if need be, and
+    //   proven — the base was whole, this frame shows the same rows;
+    //   undo   — the base was half painted: the offset counts from the witness;
+    //   half   — this frame is: the rest of it still is the picture before it.
+    // Without any of them the base stands and this frame may still be anything: two frames of a
+    // page that shifts its layout as it scrolls contradict each other as well. The next one tells.
+    // `again`: this is the last frame once more, so it is a whole one.
+    function confirm(profile, found, expected, again) {
+        const { was, gave } = unproven;
+        const witness = was.baseProfile;
+        const band = provenBand(profile);
+        const agree = (base, cur, offset, from, to) => share(base, cur, offset, band, o, from, to);
+        // A sticky bar is no other half: it has not moved since the witness either.
+        const bar = (from, to) => agree(witness, baseProfile, 0, from, to) >= 0.8;
+        const halfAt = (d) => {
+            const half = otherHalf(baseProfile, profile, d, lastAt, band, o);
+            if (half && half.offset === 0 && bar(half.from, half.to)) return null;
+            return half && half.old && !lastAt && bar(half.from - d, half.to - d) ? null : half;
+        };
+
+        let half = null;
+        if (!found.reason) {
+            half = halfAt(found.offset);
+            if (!half && !(agree(witness, profile, gave.offset + found.offset) < 0.3)) {
+                return { ...found, proven: agree(baseProfile, profile, found.offset) >= 0.9 };
+            }
+            // A page is painted from the top down. Either only the top of this frame is new, or
+            // all but the bottom. (Not if the page is back where the witness was: what is old
+            // then is the base's own other half. And where the base is blank, it rather was the
+            // base that had not been painted yet.)
+            const back = Math.abs(gave.offset + found.offset - lastAt) <= 2;
+            const unfinished = half && (found.offset === lastAt ? half.upper && !half.blank : half.old && !half.upper && !back);
+            if (unfinished && !again) return { ...found, half: true };
+        }
+
+        // Something is wrong. There are only a few places the frame can be at, and the witness
+        // knows the right one; if it is none of them, the frame is looked for in the witness.
+        let place = null, most = 0.6, tied = false;
+        const ask = (d) => {
+            const part = agree(witness, profile, gave.offset + d);
+            if (place !== null && Math.abs(d - place) > 2 && part > most * 0.8) tied = true;
+            if (part > most) { place = d; most = part; }
+        };
+        [found.offset, half ? half.offset : NaN, ...(found.candidates || []).map((c) => c.offset)].forEach(ask);
+        if (place === null && unproven.searches++ < 3) {
+            ask(locate(witness, profile, expected + gave.offset, band).offset - gave.offset);
+        }
+        // Rows that repeat fit the witness in several places too: still ambiguous.
+        if (place === null || (found.reason && tied)) return found;
+
+        if (found.reason || place !== found.offset) half = halfAt(place);
+        const stands = half ? standsWith(half, place) : !(agree(baseProfile, profile, place) < 0.3);
+        if (!stands) return { offset: gave.offset + place, undo: gave };
+        return { offset: place, half: !!half && half.old && !again };
+
+        // The frames contradict each other. Is it the base that is right?
+        function standsWith(half, place) {
+            const told = (from, to) => agree(witness, baseProfile, gave.offset, from, to);
+            const own = told(half.from, half.to);
+            if (own < 0.8 || told(band.top, half.from) < 0.8 || told(half.to, band.bottom) < 0.8) return false;
+            if (own >= 0.8) return true;
+            // Rows the witness cannot have seen yet, if the base is right. Blank, or in the
+            // witness after all: they still belong to an older picture.
+            if (half.blank) return false;
+            if (!Number.isNaN(findRows(baseProfile, writtenRows(baseProfile, half, o), witness, band, 0, NaN, o))) return false;
+            if (Number.isNaN(half.offset)) return true;
+            // Otherwise by the order of painting: the upper part of a half painted frame is the
+            // newer one, so it is the part further on.
+            return half.upper ? Math.abs(half.offset) > Math.abs(place) : Math.abs(place) > Math.abs(half.offset);
+        }
+    }
+
+    // How far the frame is from the base: { offset, score }, or why that cannot be told.
     //
-    // Neden gerekli: belirsizlik çözümü `lastOffset`e yaslanıyor ve o son BİRLEŞİMDEN
-    // kalma. Bir ret geldiğinde taban tutuluyor, gerçek ofset büyümeye devam ediyor ve
-    // artık hiçbir aday `lastOffset`in yakınında olmuyor → her kare reddediliyor, taban
-    // bir daha ilerlemiyor.
+    // `hint`: çağıranın BEKLEDİĞİ ofset. Otomatik kaydırmada tekerleği biz çevirdiğimiz için ne
+    // kadar kaydığını yaklaşık biliyoruz; belirsiz bir karede bu bilgi tahmin değil DOĞRULAMA
+    // sağlıyor.
+    //
+    // Neden gerekli: belirsizlik çözümü `lastOffset`e yaslanıyor ve o son BİRLEŞİMDEN kalma.
+    // Bir ret geldiğinde taban tutuluyor, gerçek ofset büyümeye devam ediyor ve artık hiçbir
+    // aday `lastOffset`in yakınında olmuyor → her kare reddediliyor, taban bir daha ilerlemiyor.
+    function locate(base, profile, expected, band) {
+        const { candidates, reason } = findOffset(base, profile, band, o);
+        if (!candidates.length) return { reason: reason || 'no-candidates' };
+
+        const best = candidates[0];
+        const runnerUp = candidates[1];
+
+        // Ortalama eşiği aşsa bile dokulu satırların yeterlisi birebir uyuşuyorsa kabul:
+        // bölgedeki değişen şerit ortalamayı şişiriyor ama uzlaşıyı zehirlemiyor.
+        if (best.score > o.acceptScore && !(best.consensus >= o.minConsensus)) {
+            return { reason: 'no-match', score: best.score };
+        }
+
+        // Several offsets fit about as well — repetitive content. Scrolling is continuous, so
+        // the offset near the last committed one is the honest reading (its SIGN included,
+        // which is most of what rules out a mirror-image match); with no history to lean on,
+        // refuse rather than guess.
+        // Uzlaşı açık ara öndeyse belirsizlik yok: ortalamalar gürültü yüzünden
+        // birbirine yaklaşmış olabilir ama birebir uyuşan satır sayısı yalan söylemiyor.
+        const decisiveByConsensus = best.consensus != null && best.consensus >= o.minConsensus
+            && best.consensus >= ((runnerUp && runnerUp.consensus) || 0) * o.consensusEdge;
+        if (decisiveByConsensus || !runnerUp || best.score < runnerUp.score * o.ambiguityRatio) return { ...best, candidates };
+
+        const viable = candidates.filter(c => c.score <= o.acceptScore);
+        const hint = Number.isFinite(expected) && expected !== 0 ? expected : null;
+        let near;
+        if (hint !== null) {
+            // Dışarıdan gelen ipucu ÖLÇÜLMÜŞ bir beklenti, o yüzden "yakında tam bir aday olsun"
+            // şartı aranmıyor: pencereye düşenlerin ipucuna EN YAKINI seçiliyor. Tolerans
+            // ipucuyla ölçekleniyor.
+            const tol = Math.max(o.hintTolerance, Math.abs(hint) * 0.35);
+            near = viable
+                .filter(c => Math.abs(c.offset - hint) <= tol)
+                .sort((a, b) => Math.abs(a.offset - hint) - Math.abs(b.offset - hint));
+        } else {
+            near = lastOffset
+                ? viable.filter(c => Math.abs(c.offset - lastOffset) <= o.hintTolerance)
+                : [];
+            if (near.length > 1) near = [];
+        }
+        return { ...(near[0] || { reason: 'ambiguous', offset: best.offset, score: best.score }), candidates };
+    }
+
+    // `opts.hint`: the offset the caller expects, when it knows one (see locate).
+    // `opts.again`: nothing has followed the last frame, and this is the same one once more.
     function push(frame, opts = {}) {
         const profile = buildProfile(frame, o);
 
@@ -454,56 +715,24 @@ export function createStitcher(opts = {}) {
             return decide('reject', { reason: 'size-changed' });
         }
 
-        const { candidates, reason } = findOffset(baseProfile, profile, matchBand(), o);
-        if (!candidates.length) return decide('reject', { reason: reason || 'no-candidates' });
-
-        const best = candidates[0];
-        const runnerUp = candidates[1];
-
-        // Ortalama eşiği aşsa bile dokulu satırların yeterlisi birebir uyuşuyorsa kabul:
-        // bölgedeki değişen şerit ortalamayı şişiriyor ama uzlaşıyı zehirlemiyor.
-        if (best.score > o.acceptScore && !(best.consensus >= o.minConsensus)) {
-            if (started) gaps++;
-            return decide('reject', { score: best.score, reason: 'no-match' });
+        let chosen = locate(baseProfile, profile, opts.hint, matchBand());
+        if (unproven) chosen = confirm(profile, chosen, opts.hint || 0, opts.again);
+        if (chosen.reason) {
+            lastAt = NaN;
+            if (started && chosen.score !== undefined) gaps++;
+            return decide('reject', { reason: chosen.reason, offset: chosen.offset || 0, score: chosen.score ?? Infinity });
         }
-
-        // Several offsets fit about as well — repetitive content. Scrolling is continuous, so
-        // the offset near the last committed one is the honest reading (its SIGN included,
-        // which is most of what rules out a mirror-image match); with no history to lean on,
-        // refuse rather than guess.
-        // Uzlaşı açık ara öndeyse belirsizlik yok: ortalamalar gürültü yüzünden
-        // birbirine yaklaşmış olabilir ama birebir uyuşan satır sayısı yalan söylemiyor.
-        const decisiveByConsensus = best.consensus != null && best.consensus >= o.minConsensus
-            && best.consensus >= ((runnerUp && runnerUp.consensus) || 0) * o.consensusEdge;
-
-        let chosen = best;
-        if (!decisiveByConsensus && runnerUp && best.score >= runnerUp.score * o.ambiguityRatio) {
-            const viable = candidates.filter(c => c.score <= o.acceptScore);
-            const hint = Number.isFinite(opts.hint) && opts.hint !== 0 ? opts.hint : null;
-            if (hint !== null) {
-                // Dışarıdan gelen ipucu ÖLÇÜLMÜŞ bir beklenti (bkz. push başlığı), o yüzden
-                // "yakında tam bir aday olsun" şartı aranmıyor: pencereye düşenlerin
-                // ipucuna EN YAKINI seçiliyor. Tolerans ipucuyla ölçekleniyor.
-                const tol = Math.max(o.hintTolerance, Math.abs(hint) * 0.35);
-                const near = viable
-                    .filter(c => Math.abs(c.offset - hint) <= tol)
-                    .sort((a, b) => Math.abs(a.offset - hint) - Math.abs(b.offset - hint));
-                if (!near.length) {
-                    if (started) gaps++;
-                    return decide('reject', { offset: best.offset, score: best.score, reason: 'ambiguous' });
-                }
-                chosen = near[0];
-            } else {
-                const near = lastOffset
-                    ? viable.filter(c => Math.abs(c.offset - lastOffset) <= o.hintTolerance)
-                    : [];
-                if (near.length !== 1) {
-                    if (started) gaps++;
-                    return decide('reject', { offset: best.offset, score: best.score, reason: 'ambiguous' });
-                }
-                chosen = near[0];
-            }
+        lastAt = chosen.offset;
+        if ((chosen.half || chosen.undo) && !opts.again) halves++;
+        // A half painted frame is left out: the base stays a whole one. Only near the base,
+        // though: the next frame has to be within reach of it.
+        if (chosen.half && Math.abs(chosen.offset) <= reach() / 2) {
+            return decide('idle', { offset: chosen.offset, half: true });
         }
+        const undo = chosen.undo || null;
+        if (undo) restore(unproven.was);
+        if (undo || chosen.proven) unproven = null;
+        const was = save();
 
         const magnitude = Math.abs(chosen.offset);
 
@@ -519,7 +748,12 @@ export function createStitcher(opts = {}) {
         // Committing before sticky chrome is known would fix the strip's geometry to a band
         // we have not measured yet, so a first match that barely moved waits too.
         if (magnitude < o.minScroll || (!started && !stickyKnown)) {
-            return decide('idle', { offset: chosen.offset, score: chosen.score });
+            const rest = [];
+            if (started && !chosen.offset && !chosen.score) {
+                if (pos === capLo && filledIn(profile, 0, sticky.header)) rest.push('top');
+                if (pos + bandHeight() === capHi && filledIn(profile, contentBottom(), frameHeight)) rest.push('bottom');
+            }
+            return decide('idle', { offset: chosen.offset, score: chosen.score, undo, rest });
         }
 
         const cTop = contentTop();
@@ -571,13 +805,15 @@ export function createStitcher(opts = {}) {
         pos = newPos;
         baseProfile = profile;
         lastOffset = chosen.offset;
+        lastAt = 0;
+        unproven = { was, gave: { offset: chosen.offset, base: baseRange, add }, searches: 0 };
 
         if (!baseRange && !add) {
             // No new rows, for one of two very different reasons: the frame stayed inside
             // ground already captured ('seen' — the base still advances, because we know
             // where we are), or there WAS new content and the cap left no room for it, which
             // has to surface as 'full' or the caller would never learn to stop.
-            return decide(full ? 'full' : 'seen', { offset: chosen.offset, score: chosen.score });
+            return decide(full ? 'full' : 'seen', { offset: chosen.offset, score: chosen.score, undo });
         }
 
         commits++;
@@ -586,7 +822,8 @@ export function createStitcher(opts = {}) {
             offset: chosen.offset,
             score: chosen.score,
             base: baseRange,
-            add
+            add,
+            undo
         });
     }
 
@@ -598,10 +835,17 @@ export function createStitcher(opts = {}) {
         get commits() { return commits; },
         get sticky() { return sticky; },
         get gaps() { return gaps; },
+        // Half painted frames that were seen through: left out, or their rows taken back.
+        get halves() { return halves; },
+        // How far the content may move between two frames and still be matched, in rows. The
+        // automatic scroll keeps what it has sent but not yet seen below this (autoscroll.js).
+        get reach() { return reach(); },
         get started() { return started; },
         // Sticky chrome, placed once by the caller: the header above the strip and the footer
-        // below it, so a page with pinned bars still begins and ends on them. Any frame will
-        // do as the source — chrome is by definition the part that did not change.
+        // below it, so a page with pinned bars still begins and ends on them. Each has to come
+        // from the frame that gave that end of the strip: rows that merely LOOKED unchanged
+        // (blank ones at the top of a page) are content, and in any other frame they are the
+        // content of some other place.
         get headerHeight() { return sticky.header; },
         get footerHeight() { return sticky.footer; },
         get remainingRows() { return remainingRows(); }

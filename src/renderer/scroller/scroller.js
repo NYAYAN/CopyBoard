@@ -15,6 +15,7 @@
 // baked into the result.
 
 import { createStitcher } from './stitcher.js';
+import { createAutoScroll } from './autoscroll.js';
 
 const t = (s, v) => (typeof window !== 'undefined' && window.CopyBoardI18n ? window.CopyBoardI18n.t(s, v) : s);
 
@@ -55,6 +56,9 @@ const SAMPLE_TICK = 8;
 // Emniyet tavanı: 60 Hz üstü örnekleme eşleşmeye bir şey katmıyor, olay döngüsünü aç
 // bırakıyor. Aynı kareyi iki kez örneklemek de boşa iş — karar 'idle' çıkıyor, 11 ms gidiyor.
 const SAMPLE_MIN_INTERVAL = 16;
+// Yarım çizilmiş kare atlanıyor, tamamı hemen ardından geliyor (stitcher.js 'idle' + `half`).
+// Bu kadar sürede yenisi gelmediyse ekranda duran resim oydu: aynı kareye bir daha bakılıyor.
+const LEFT_OUT_MS = 150;
 // Matching runs on a narrow strip downscaled from the crop rather than the crop itself:
 // same rows, so every row index still lines up, but the per-frame getImageData is ~20x
 // smaller. Downscaling also box-averages horizontally, which quiets the sampling noise.
@@ -96,6 +100,8 @@ const MISS_WARN_STREAK = 3;
 // Kapalı çevrim: bir tekerlek "tık"ının kaç piksel ettiği uygulamaya ve kullanıcının
 // fare ayarına göre değişiyor — varsaymıyoruz, ÖLÇÜYORUZ. Birleştirici zaten her
 // karede sayfanın kaç piksel kaydığını söylüyor; adım ona göre büyüyüp küçülüyor.
+// Adımı seçen mantık (ölçüm, gecikme payı, kayıp sayfayı arama) autoscroll.js'de; burada
+// yalnız tekerleği çevirmek ve kareleri ona duyurmak var.
 //
 // ⚠ Hareket profili SÜREKLİ ve YAVAŞ — ölçümle öğrenildi (2026-09-11). İlk tasarım
 // "büyük adım → sayfanın durmasını bekle → ölç" idi; gerçek bir sayfada (OneNote,
@@ -107,25 +113,6 @@ const MISS_WARN_STREAK = 3;
 // HIZ AMAÇ DEĞİL: kullanıcıdan alınan iş zaten kazanç. Tik başına bölgenin ~%8'i
 // (≈900 px/sn) ölçülen ret sınırının (%42) çok altında ve güvenli.
 const AUTO_TICK_MS = 60;
-const AUTO_START_PCT = 0.08;    // tik başına hedef: bölge yüksekliğinin %8'i
-const AUTO_MIN_PCT = 0.02;
-const AUTO_MAX_PCT = 0.20;
-// Ret geldiğinde hız düşürülüyor, temiz birleşimlerde yavaşça toparlanıyor (AIMD).
-// Kullanıcıya "yavaşla" demek yerine sistem kendi yavaşlıyor — bütün mesele buydu.
-const AUTO_SLOW_FACTOR = 0.6;
-const AUTO_SPEED_RECOVER = 1.03;
-// Bu kadar arka arkaya ret = ilerleme yok; hız düşürülüyor (bkz. sampleFrame).
-const AUTO_SLOW_AFTER_REJECTS = 6;
-// Ölçüm penceresi: bir tıkın kaç piksel ettiği bu aralıkta bir güncelleniyor.
-const AUTO_MEASURE_MS = 400;
-// Hiç kıpırdamazsa: önce ters yön, sonra elle kip. Ölçüt "son hareketten beri" DEĞİL
-// "hiç hareket görüldü mü": çalışırken yön çevirmek yakalamayı bozuyor.
-const AUTO_FLIP_AFTER_MS = 700;
-const AUTO_GIVEUP_MS = 2000;
-// Bir tıkın piksel değeri bu aralığın dışına çıkarsa ölçüm bozulmuş demektir
-// (animasyon gecikmesi, kullanıcının kendi kaydırması). Sınırlar akıl sağlığı içindir.
-const PX_PER_NOTCH_MIN = 8;
-const PX_PER_NOTCH_MAX = 400;
 
 // Çapa şeridinde gösterilen satır sayısı (yakalanan görüntünün fiziksel pikselleri).
 // Tanınmaya yetecek kadar, ekranı kapatmayacak kadar.
@@ -161,16 +148,17 @@ let stitcher = null;
 // sampleFrame okuyor.
 let latestFrame = null;
 let crop = null;            // { x, y, w, h } in PHYSICAL pixels of the captured display
-let frameA = null, frameB = null;   // ping-pong crop canvases
-let curFrame = null, baseFrame = null, lastFrame = null;
+let frames = [];            // crop canvases: the one drawn on next, the base, the base before it
 let profileCanvas = null, profileCtx = null;
 let lastProfile = null;   // en son EŞLEŞTİRİLEN profil (bkz. samePixels)
+let leftOut = false;      // o kare yarım çizilmiş görünüp atlandı mı (bkz. LEFT_OUT_MS)
 // Geliştirme aracı: `window.__cbDump = <kare>` verildiğinde eşleştiriciye giden
 // profiller biriktirilip bitişte dosyaya yazılıyor — gerçek sayfalardan test fixture'ı
 // üretmek için (bkz. commands/record.rs `scroll_dump`).
 let dumpFrames = null;
 let headTiles = [];   // prepended rows, each tile filled bottom-up
 let tailTiles = [];   // appended rows, each tile filled top-down
+let edges = {};       // sticky rows for each end of the strip, and the ones before (see keepEdge)
 let totalRows = 0;
 let frameTimer = null;
 let idleTimer = null;
@@ -181,6 +169,7 @@ let sampledSeq = 0;
 let lastProgressAt = 0;  // last frame that committed rows
 let lastMotionAt = 0;    // last frame where the region was seen to move at all
 let missStreak = 0;
+let lostNow = false;     // the last frame that was matched against the base found no place
 let firstMotionAt = 0;   // when the region was first seen to move at all
 let finalCanvas = null;
 // Rehberlik durumu: son kararın ofseti, kaydırmanın yönü (hangi uca ekleniyor), çapa
@@ -191,28 +180,9 @@ let lastSide = 'bottom';
 // macOS'ta Erişilebilirlik izni yok, ya da imleç bölgeye alınamadı) — kullanıcı kendi
 // kaydırıyor ve rehberlik/çapa devreye giriyor.
 let autoMode = 'off';
+let auto = null;                // sıradaki adımı seçen mantık (autoscroll.js)
 let autoTimer = null;
 let autoBusy = false;
-let autoPct = AUTO_START_PCT;   // tik başına hedef, bölge yüksekliğinin oranı
-let autoDir = -1;               // -1 aşağı, +1 yukarı
-let pxPerNotch = 0;             // ölçülen: bir tık kaç piksel
-let autoSentNotches = 0;        // ölçüm penceresinde gönderilen tık
-let autoSeenPx = 0;             // ölçüm penceresinde gözlenen kayma
-let autoMeasuredAt = 0;
-let autoStartedAt = 0;
-let autoEverMoved = false;      // hiç kıpırdadı mı (ölü kip tespiti)
-// Taban ilerlediğinden beri gönderilen tık ve ofsetin işareti: ipucunun iki bileşeni.
-// İşaret gözlemle öğreniliyor — tekerlek yönü ile ofsetin işareti arasındaki ilişki
-// platforma/uygulamaya göre değişebiliyor, varsaymıyoruz.
-let autoNotchesSinceBase = 0;
-let autoOffsetSign = 0;
-let autoRejectStreak = 0;
-// Tik başına hedef piksel çoğu zaman BİR TIKTAN küçük (bir tık uygulamaya göre
-// 50-300 px). Her tik bir tık göndermek, istenenin kat kat üstünde bir hız demekti —
-// ölçümde görüldü: hedef 14 px iken tık 326 px atıyordu ve hız hiç düşmüyordu.
-// Bütçe biriktirilip tık ancak dolduğunda gönderiliyor; böylece istenen hız
-// tıktan bağımsız olarak tutturuluyor.
-let autoBudget = 0;
 let anchorShown = false;
 let recoveredAt = -Infinity;   // sayfa yeni yüklendiyse `performance.now()` küçük: 0 olsaydı ilk saniyede boş yere "devam ediliyor" derdi
 
@@ -241,7 +211,8 @@ function perfFlush(now) {
         + `${perf.commits} birleşim, ${perf.rejects} ret, son ofset ${perf.lastOffset} `
         + `(${perf.lastStatus}${perf.lastReason ? ' ' + perf.lastReason : ''})`
         + `, oto=${autoMode}${autoMode === 'running'
-            ? ` adım=${perf.steps} yön=${autoDir} px/tık=${pxPerNotch.toFixed(1)} hız=%${(autoPct * 100).toFixed(1)}`
+            ? ` ${auto.stage} adım=${perf.steps} yön=${auto.dir} px/tık=${auto.pxPerNotch.toFixed(1)} `
+                + `gecikme=${Math.round(auto.latency)} hız=%${(auto.pct * 100).toFixed(1)}`
             : ''}`);
     perf.steps = 0;
     perf.since = now;
@@ -572,6 +543,12 @@ async function beginCapture() {
     // akışıydı; WKWebView'da o yol yok (ne chromeMediaSource ne getDisplayMedia).
     // Rust ScreenCaptureKit'ten okuyup ZATEN KIRPILMIŞ ham RGBA gönderiyor —
     // stitcher.js'e giden veri birebir aynı, yalnız kaynağı değişti.
+    //
+    // Sayaçlar akıştan ÖNCE sıfırlanıyor. İlk kare aşağıdaki beklemeler sürerken gelebiliyor;
+    // sonradan sıfırlanırsa hiç örneklenmiyor ve duran bir sayfa yenisini de göndermiyor:
+    // resim ilk tıktan sonraki kareyle başlar, sayfanın başı eksik kalırdı.
+    lastSampleAt = 0;
+    frameSeq = sampledSeq = 0;
     try {
         await window.api.scrollBegin(
             { x: crop.x, y: crop.y, w: crop.w, h: crop.h },
@@ -590,24 +567,23 @@ async function beginCapture() {
         return;
     }
 
-    frameA = makeFrameCanvas(crop.w, crop.h);
-    frameB = makeFrameCanvas(crop.w, crop.h);
-    curFrame = frameA;
-    baseFrame = null;
-    lastFrame = null;
+    frames = [1, 2, 3].map(() => makeFrameCanvas(crop.w, crop.h));
 
     profileCanvas = document.createElement('canvas');
     profileCanvas.width = PROFILE_W;
     profileCanvas.height = crop.h;
     lastProfile = null;
+    leftOut = false;
     dumpFrames = window.__cbDump ? [] : null;
     profileCtx = profileCanvas.getContext('2d', { willReadFrequently: true });
     profileCtx.imageSmoothingEnabled = true; // horizontal box average, not nearest-neighbour
 
     headTiles = [];
     tailTiles = [];
+    edges = {};
     totalRows = 0;
     missStreak = 0;
+    lostNow = false;
     firstMotionAt = 0;
     finalCanvas = null;
     stitcher = createStitcher({ outputWidth: crop.w });
@@ -627,31 +603,13 @@ async function beginCapture() {
     // Otomatik kaydırma: imleç bir kez bölgeye alınıyor (tekerlek imlecin altındaki
     // pencereye gidiyor). Alınamazsa elle kipe düşüyoruz — köprüsü olmayan bir
     // taşıyıcıda (Electron) da aynı yol.
-    autoDir = -1;
-    pxPerNotch = 0;
-    autoPct = AUTO_START_PCT;
-    autoSentNotches = 0;
-    autoSeenPx = 0;
-    autoBudget = 0;
-    autoEverMoved = false;
-    autoNotchesSinceBase = 0;
-    autoOffsetSign = 0;
-    autoRejectStreak = 0;
     autoBusy = false;
-    autoMeasuredAt = autoStartedAt = performance.now();
-    if (window.api.autoScrollBegin) {
-        autoMode = (await window.api.autoScrollBegin(crop)) ? 'running' : 'manual';
-    } else {
-        autoMode = 'manual';
-    }
+    const reached = window.api.autoScrollBegin ? await window.api.autoScrollBegin(crop) : false;
+    auto = createAutoScroll({ height: crop.h, reach: () => stitcher.reach, now: performance.now() });
+    setAutoMode(reached ? 'running' : 'manual');
     if (autoTimer) clearInterval(autoTimer);
     autoTimer = setInterval(autoTick, AUTO_TICK_MS);
-    hudHint.textContent = autoMode === 'running'
-        ? t('Sayfa bitince durur · Esc ile durdurun')
-        : t('Kaydırmayı bırakınca biter');
 
-    lastSampleAt = 0;
-    frameSeq = sampledSeq = 0;
     lastOffset = 0;
     lastSide = 'bottom';
     recoveredAt = -Infinity;
@@ -683,8 +641,9 @@ function startFrameLoop() {
     // yukarıdaki 250 ms'lik zamanlayıcı görüyor (lastMotionAt ilerlemiyor).
     frameTimer = setInterval(() => {
         if (state.phase !== 'capture') return;
-        if (sampledSeq === frameSeq) return;                    // yeni kare yok
         const now = performance.now();
+        const again = leftOut && now - lastSampleAt > LEFT_OUT_MS;
+        if (sampledSeq === frameSeq && !again) return;          // yeni kare yok
         if (now - lastSampleAt < SAMPLE_MIN_INTERVAL) return;   // emniyet tavanı
         sampledSeq = frameSeq;
         lastSampleAt = now;
@@ -737,6 +696,50 @@ function addRows(srcCanvas, srcTop, height, side) {
     }
 }
 
+// Take the last `height` rows off one end of the strip again.
+function dropRows(height, side) {
+    const chain = side === 'top' ? headTiles : tailTiles;
+    totalRows -= height;
+    while (height > 0) {
+        const tile = chain[chain.length - 1];
+        const n = Math.min(height, tile.rows);
+        tile.rows -= n;
+        height -= n;
+        if (!tile.rows) chain.pop();
+    }
+}
+
+// The sticky rows of one end of the strip, from the frame that gave that end.
+//
+// Any frame would do if these rows were always a pinned bar. They are not: what the stitcher
+// calls sticky is every row that looked the same in the first two frames, and blank rows at
+// the top of a page do. Taken from the last frame, those rows were a stripe of some other
+// part of the page (checklist C8); in the frame that owns the end they are what belongs there.
+// The ones before are kept as well: that frame may be taken back. `again`: another frame of the
+// same place, drawn over what that one gave.
+function keepEdge(side, srcCanvas, again = false) {
+    const height = side === 'top' ? stitcher.headerHeight : stitcher.footerHeight;
+    if (!height) return;
+    const kept = edges[side] || (edges[side] = []);
+    if (!again) kept.unshift(kept.length > 1 ? kept.pop() : makeFrameCanvas(crop.w, height));
+    kept[0].ctx.drawImage(srcCanvas, 0, side === 'top' ? 0 : crop.h - height, crop.w, height,
+        0, 0, crop.w, height);
+}
+
+// The frame before turned out to be half painted (see stitcher.js): what it gave comes off the
+// strip again, and the base is once more the frame before it.
+function takeBack({ base, add }) {
+    if (base) {                          // it was the one that started the strip
+        releaseTiles();
+        edges = {};
+        totalRows = 0;
+    } else if (add) {
+        dropRows(add.height, add.side);
+        if (edges[add.side]) edges[add.side].shift();
+    }
+    frames = [frames[0], frames[2], frames[1]];
+}
+
 /// İki profil aynı mı? (Boyutları eşit: bölge yakalama boyunca sabit.)
 function samePixels(a, b) {
     if (!a || !b || a.data.length !== b.data.length) return false;
@@ -753,7 +756,7 @@ function sampleFrame(now) {
     // hesabı yok — gelen veri doğrudan kare tuvaline basılıyor.
     if (!latestFrame) return;
 
-    const drawn = curFrame;
+    const drawn = frames[0];
     const t0 = performance.now();
     drawn.ctx.putImageData(latestFrame, 0, 0);
 
@@ -761,12 +764,9 @@ function sampleFrame(now) {
     profileCtx.drawImage(drawn.canvas, 0, 0, crop.w, crop.h, 0, 0, PROFILE_W, crop.h);
     const profile = profileCtx.getImageData(0, 0, PROFILE_W, crop.h);
     const t2 = performance.now();
-    // Otomatik kaydırmada beklenen ofset: taban ilerlediğinden beri gönderilen tık ×
-    // ölçülen px/tık, işareti gözlemle öğrenilmiş yön. Belirsiz karelerde bu, tahmin
-    // değil doğrulama (bkz. stitcher.push).
-    const hint = (autoMode === 'running' && pxPerNotch > 0 && autoOffsetSign !== 0)
-        ? autoNotchesSinceBase * pxPerNotch * autoOffsetSign
-        : 0;
+    // Otomatik kaydırmada ne kadar kaydığını yaklaşık biliyoruz: belirsiz karelerde bu,
+    // tahmin değil doğrulama (bkz. stitcher.push).
+    const hint = autoMode === 'running' ? auto.hint(now) : 0;
 
     // ⚠ Kare bir öncekiyle AYNIYSA eşleştirmeye hiç girilmiyor.
     //
@@ -776,7 +776,8 @@ function sampleFrame(now) {
     // hiç çalışmıyor, yakalama 12 sn boşuna bekleyip vazgeçiyordu. Ekran değişmiyorsa
     // söylenecek yeni bir şey yok: hareket, eşleştiricinin KARARINDAN değil karenin
     // gerçekten değişmesinden okunmalı. Yan kazanç: duran ekranda eşleştirme bedava.
-    if (samePixels(profile, lastProfile)) {
+    const again = samePixels(profile, lastProfile);
+    if (again && !leftOut) {
         perf.samples++;
         perf.putMs += t1 - t0;
         perf.readMs += t2 - t1;
@@ -792,7 +793,7 @@ function sampleFrame(now) {
         dumpFrames.push(gray);
     }
 
-    const decision = stitcher.push(profile, { hint });
+    const decision = stitcher.push(profile, { hint, again });
     const t3 = performance.now();
     perf.samples++;
     perf.putMs += t1 - t0;
@@ -806,56 +807,30 @@ function sampleFrame(now) {
 
     lastOffset = decision.offset;
     if (decision.add) lastSide = decision.add.side;
-    // Otomatik kaydırmanın kapalı çevrimi: gözlenen kayma hem "bir tık kaç piksel"
-    // ölçümünü hem de hız uyarlamasını besliyor.
-    // ⚠ Yalnız TABAN İLERLEDİĞİNDE sayılıyor. Tutulan bir tabana karşı ölçülen ofset
-    // her karede aynı değeri veriyor; onu toplamak "bir tık kaç piksel" ölçümünü
-    // şişiriyordu (240 → 390 px, ölçüldü) ve hız denetimini bozuyordu.
-    const moved = (decision.base || decision.add) ? Math.abs(decision.offset || 0) : 0;
-    if (moved > 0) {
-        autoSeenPx += moved;
-        autoEverMoved = true;
-    }
-    if (autoMode === 'running') {
-        // Hız denetiminin ölçütü İLERLEME — reddedilen karenin bildirdiği ofset DEĞİL.
-        //
-        // Ölçüldü (2026-09-11): eşleştirici bir kareyi reddettiğinde bildirdiği ofset
-        // zaten güvenilmez (tekrarlayan içerikte 183 px'lik gerçek kayma −8 px diye
-        // raporlanıyordu). O sayıya bakan bir kural "hız suçlu değil" diye karar verip
-        // hiç yavaşlamıyor ve yakalama tamamen duruyordu. Tek sağlam sinyal şu: son
-        // karelerde bir şey biriktirebildik mi?
-        if (decision.base || decision.add) {
-            autoRejectStreak = 0;
-            autoPct = Math.min(AUTO_MAX_PCT, autoPct * AUTO_SPEED_RECOVER);
-        } else if (decision.status === 'reject') {
-            autoRejectStreak++;
-            // Üst üste ret: ne olduğunu bilmiyoruz ama elimizdeki tek kol yavaşlamak.
-            // Tabana (%2) kadar inebiliyor; ölçümde o hızda aynı içerik saniyede
-            // 11-20 birleşim veriyordu.
-            if (autoRejectStreak >= AUTO_SLOW_AFTER_REJECTS) {
-                autoRejectStreak = 0;
-                autoPct = Math.max(AUTO_MIN_PCT, autoPct * AUTO_SLOW_FACTOR);
-            }
-        }
-    }
+    lostNow = decision.status === 'reject';
+    leftOut = !!decision.half;
+    if (autoMode === 'running') auto.frame(decision, now);
 
-    if (decision.base) addRows(baseFrame.canvas, decision.base.top, decision.base.height, 'bottom');
-    if (decision.add) addRows(drawn.canvas, decision.add.top, decision.add.height, decision.add.side);
+    if (decision.undo) takeBack(decision.undo);
+    if (decision.base) {
+        const { canvas: first } = frames[1];
+        addRows(first, decision.base.top, decision.base.height, 'bottom');
+        keepEdge('top', first);
+        keepEdge('bottom', first);
+    }
+    if (decision.add) {
+        addRows(drawn.canvas, decision.add.top, decision.add.height, decision.add.side);
+        keepEdge(decision.add.side, drawn.canvas);
+    }
+    // The stitcher does not compare sticky rows, so it cannot tell that some were still blank in
+    // the frame that gave them. Once the page stands still they are painted.
+    for (const side of decision.rest) keepEdge(side, drawn.canvas, true);
 
-    lastFrame = drawn;
     // Whenever the stitcher advanced its base profile, the matching canvas has to advance
     // too — including on 'seen', where the frame matched but held no new rows.
     const advanced = decision.status === 'need-more' || decision.status === 'seen'
         || decision.base || decision.add;
-    if (advanced) {
-        baseFrame = drawn;
-        curFrame = drawn === frameA ? frameB : frameA;
-        autoNotchesSinceBase = 0;
-    }
-    // Yönün ofset işaretine karşılığı: ilk gerçek birleşimlerden öğreniliyor.
-    if (autoMode === 'running' && decision.add && Math.abs(decision.offset) > 2) {
-        autoOffsetSign = Math.sign(decision.offset);
-    }
+    if (advanced) frames.unshift(frames.pop());
     if (decision.offset !== 0 || decision.status === 'reject') {
         if (!firstMotionAt) firstMotionAt = now;
     }
@@ -888,8 +863,8 @@ function checkAutoFinish(now) {
     if (!stitcher.started) return;
     // The end of the page is the end of the capture: nothing has moved for a while, so
     // there is nothing left to scroll to, and making the user confirm that would add a
-    // step to every single capture.
-    if (now - lastMotionAt > IDLE_FINISH_MS) {
+    // step to every single capture. A page that answers late is given that much longer.
+    if (now - lastMotionAt > IDLE_FINISH_MS + autoLatency()) {
         finishCapture(null);
     } else if (now - lastProgressAt > COMMIT_STALL_MS) {
         // Still moving, but nothing has landed for a long time. Ending silently here would
@@ -911,7 +886,7 @@ function refreshHud(now) {
         updateHud(t('Otomatik kaydırılıyor'));
     } else if (!stitcher.started) {
         updateHud(t('Şimdi kaydırın'));
-    } else if (autoMode === 'running' && now - lastMotionAt <= IDLE_HINT_MS) {
+    } else if (autoMode === 'running' && now - lastMotionAt <= IDLE_HINT_MS + autoLatency()) {
         updateHud(t('Otomatik kaydırılıyor'));
     } else if (now - lastMotionAt > IDLE_HINT_MS) {
         // Follows the same clock as the finish: announcing "finishing" while the user is
@@ -933,55 +908,29 @@ function refreshHud(now) {
     placeHud();
 }
 
-/// Sürekli kaydırma döngüsünün bir tiki: küçük bir adım at, arada bir ölç.
+function setAutoMode(mode) {
+    autoMode = mode;
+    hudHint.textContent = mode === 'running'
+        ? t('Sayfa bitince durur · Esc ile durdurun')
+        : t('Kaydırmayı bırakınca biter');
+}
+
+const autoLatency = () => (autoMode === 'running' ? auto.latency : 0);
+
+/// Otomatik kaydırmanın bir tiki: sıradaki adımı sor, gönder, gerçekten gittiyse söyle.
 async function autoTick() {
     if (state.phase !== 'capture' || autoMode !== 'running' || autoBusy) return;
-    const now = performance.now();
-
-    // Bir tık kaç piksel? Uygulamaya ve kullanıcının fare ayarına göre değişiyor,
-    // o yüzden varsayılmıyor: gönderilen tık ile gözlenen kayma oranlanıyor.
-    if (now - autoMeasuredAt > AUTO_MEASURE_MS) {
-        if (autoSentNotches > 0 && autoSeenPx > 0) {
-            const measured = Math.max(PX_PER_NOTCH_MIN,
-                Math.min(PX_PER_NOTCH_MAX, autoSeenPx / autoSentNotches));
-            pxPerNotch = pxPerNotch ? pxPerNotch * 0.7 + measured * 0.3 : measured;
-        }
-        autoSentNotches = 0;
-        autoSeenPx = 0;
-        autoMeasuredAt = now;
-    }
-
-    // Hiç kıpırdamadı mı? Önce ters yönü dene (sayfa o yönün sonunda olabilir, ya da
-    // tekerlek işareti bu platformda ters), sonra elle kipe düş. Bir kez kıpırdadıysa
-    // bir daha buraya girilmiyor: çalışan bir yakalamanın yönünü çevirmek onu bozar.
-    if (!autoEverMoved) {
-        const still = now - autoStartedAt;
-        if (still > AUTO_GIVEUP_MS) {
-            autoMode = 'manual';
-            return;
-        }
-        if (still > AUTO_FLIP_AFTER_MS && autoDir === -1) {
-            autoDir = 1;
-        }
-    }
-
-    // Tik başına hedef piksel bütçeye ekleniyor; tık ancak bütçe dolunca gidiyor.
-    autoBudget += crop.h * autoPct;
-    const px = pxPerNotch > 0 ? pxPerNotch : 40;
-    const notches = Math.min(20, Math.floor(autoBudget / px));
-    if (notches < 1) return;
-    autoBudget -= notches * px;
+    const notches = auto.next(performance.now());
+    if (auto.failed) { setAutoMode('manual'); return; }
+    if (!notches) return;
 
     autoBusy = true;
     try {
         // `false`: imleç bölgenin dışında — kullanıcı fareyi araç çubuğuna ya da başka
         // bir pencereye götürmüş. Tekerleği oraya göndermiyoruz, bir sonraki tikte bakarız.
-        if (await window.api.autoScrollStep(crop, notches * autoDir)) {
+        if (await window.api.autoScrollStep(crop, notches)) {
             perf.steps++;
-            autoSentNotches += notches;
-            autoNotchesSinceBase += notches;
-        } else {
-            autoBudget += notches * px;   // gitmedi: bütçeyi geri ver
+            auto.sent(notches, performance.now());
         }
     } finally {
         autoBusy = false;
@@ -1062,7 +1011,11 @@ function hideAnchor() {
 /// → yeşil (toparlandı).
 function guidance(now) {
     // Otomatik kaydırma yürürken hız uyarısının anlamı yok: adımı zaten biz atıyoruz.
-    if (autoMode === 'running') { hideAnchor(); return null; }
+    // Yalnız sayfa aranırken söylenecek söz var: kendiliğinden geri gitmesi bozukluk sanılır.
+    if (autoMode === 'running') {
+        hideAnchor();
+        return auto.stage === 'seek' ? { cls: 'fast', text: t('Sayfa kaçtı — kaldığı yer aranıyor') } : null;
+    }
     if (autoMode === 'manual' && !stitcher.started) {
         return { cls: 'fast', text: t('Otomatik kaydırılamadı — kendiniz kaydırın') };
     }
@@ -1110,15 +1063,9 @@ function composeFinal(header, footer) {
         y += tile.rows;
     }
 
-    // Sticky chrome, once, at the ends. Any frame is a valid source — chrome is by definition
-    // the part that never changed — so the last one is used for both.
-    if (lastFrame) {
-        if (header > 0) octx.drawImage(lastFrame.canvas, 0, 0, crop.w, header, 0, 0, crop.w, header);
-        if (footer > 0) {
-            octx.drawImage(lastFrame.canvas, 0, crop.h - footer, crop.w, footer,
-                0, out.height - footer, crop.w, footer);
-        }
-    }
+    // Sticky chrome, once, at the ends (see keepEdge).
+    if (header > 0) octx.drawImage(edges.top[0].canvas, 0, 0);
+    if (footer > 0) octx.drawImage(edges.bottom[0].canvas, 0, out.height - footer);
 
     // Release the tiles as soon as they are composed — at this moment two full copies of a
     // long page are in memory, which is the peak of the whole feature.
@@ -1131,13 +1078,16 @@ function finishCapture(note) {
 
     const captured = totalRows;
     const gaps = stitcher.gaps;
+    // Refused frames lose nothing by themselves: the base is held, so whatever is matched
+    // later joins on without a hole. Only a capture that ENDS lost is missing its tail.
+    const incomplete = lostNow ? gaps : 0;
     // Sticky chrome is not part of the strip: it would be stranded mid-image the moment
     // anything was prepended above it. composeFinal lays it over the two ends instead.
-    const header = stitcher.started && lastFrame ? stitcher.headerHeight : 0;
-    const footer = stitcher.started && lastFrame ? stitcher.footerHeight : 0;
+    const header = stitcher.started ? stitcher.headerHeight : 0;
+    const footer = stitcher.started ? stitcher.footerHeight : 0;
 
     console.warn(`PERF kaydırma bitti: ${captured} satır, ${stitcher.commits} birleşim, `
-        + `${gaps} boşluk, bölge ${crop ? crop.w + 'x' + crop.h : '?'}`
+        + `${gaps} boşluk, ${stitcher.halves} yarım kare, bölge ${crop ? crop.w + 'x' + crop.h : '?'}`
         + (note ? ` — ${note}` : ''));
 
     if (dumpFrames && dumpFrames.length) {
@@ -1178,7 +1128,7 @@ function finishCapture(note) {
     finalCanvas = composeFinal(header, footer);
     setPhase('review');
     repaintOverlay();          // full dim behind the preview
-    showPreview(note, gaps);
+    showPreview(note, incomplete);
 }
 
 function showPreview(note, gaps) {

@@ -415,7 +415,7 @@ pub fn set_cursor_pos(x: f64, y: f64) -> bool {
 /// Tekerleği `notches` tık çevirir. POZİTİF = yukarı, NEGATİF = aşağı.
 ///
 /// Bir tıkın kaç piksel ettiği uygulamaya ve kullanıcı ayarına bağlı; çağıran taraf
-/// bunu ÖLÇÜP adımını ona göre kuruyor (bkz. scroller.js `pxPerNotch`). İşaretin
+/// bunu ÖLÇÜP adımını ona göre kuruyor (bkz. autoscroll.js). İşaretin
 /// macOS'ta ters çıkma ihtimali de aynı ölçümle kapanıyor: ilk adım kıpırdatmazsa
 /// ters yön deneniyor.
 pub fn scroll_wheel(notches: i32) {

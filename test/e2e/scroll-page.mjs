@@ -4,6 +4,8 @@
 //
 // Sayfanın ilk HEADER satırı pencerede SABİT duruyor (sitelerin üst çubuğu gibi), kalanı altından
 // kayıyor. Doğru birleşen resimde çubuk bir kez, en üstte çıkar; beklenen yine sayfanın kendisi.
+// Çubuğun altında BLANK satırlık bir boşluk var: ilk iki karede aynı kaldığı için çubuğun devamı
+// sanılıyor. Bir ara resmin tepesine bu yüzden sayfanın sonundan bir şerit giriyordu (C8).
 //
 // Kullanım: node test/e2e/scroll-page.mjs make <sayfa.png>
 //           node test/e2e/scroll-page.mjs compare <sayfa.png> <yakalanan.png> <kenar>
@@ -15,6 +17,7 @@ import { crc32, deflateSync, inflateSync } from "node:zlib";
 const WIDTH = 900; // pencerenin içi de bu genişlikte
 const HEIGHT = 9000;
 const HEADER = 40; // iki front-app de aynı sayıyı kullanıyor
+const BLANK = 100;
 const STRIP = 4; // bu kadar satır aynı, sonra desen değişiyor
 const BLOCK = 20;
 
@@ -87,7 +90,12 @@ function make(file) {
   const random = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x80000000;
   for (let top = 0; top < HEIGHT; top += STRIP) {
     for (let left = 0; left < WIDTH; left += BLOCK) {
-      const color = top < HEADER ? [0, 90, left % 80 === 0 ? 255 : 160] : colors[Math.floor(random() * colors.length)];
+      const color =
+        top < HEADER
+          ? [0, 90, left % 80 === 0 ? 255 : 160]
+          : top < HEADER + BLANK
+            ? [255, 255, 255]
+            : colors[Math.floor(random() * colors.length)];
       for (let y = top; y < top + STRIP; y++) {
         for (let x = left; x < left + BLOCK; x++) rgb.set(color, (y * WIDTH + x) * 3);
       }
@@ -128,13 +136,15 @@ function compare(pageFile, shotFile, margin) {
     return true;
   };
 
-  // Seçim bir iki piksel oynayabiliyor: başlangıcı, istenen yerin çevresinde aranıyor.
+  // Seçim bir iki piksel oynayabiliyor: başlangıcı, istenen yerin çevresinde aranıyor. Yeri
+  // boşluğun altındaki satırlar söylüyor; boşluğun kendisi her kaymaya uyar.
   const near = [0, 1, -1, 2, -2, 3, -3, 4, -4];
+  const body = HEADER + BLANK;
   let start;
   for (const x of near) {
     for (const y of near) {
       dx = margin + x;
-      if (start === undefined && [0, 9, HEADER, HEADER + 9, HEADER + 30].every((r) => same(r, r + margin + y))) {
+      if (start === undefined && [0, 9, body, body + 9, body + 30].every((r) => same(r, r + margin + y))) {
         start = { x: dx, y: margin + y };
       }
     }

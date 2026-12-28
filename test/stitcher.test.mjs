@@ -120,29 +120,56 @@ function replay(page, scrolls, frameHeight, chrome = {}, opts = {}) {
     const stitcher = createStitcher(opts);
     const rows = [];          // page row index per strip row, in page order
     const statuses = [];
-    let baseScroll = null;    // scroll position of the frame the stitcher is matching against
+    // Page row per frame row, for the frame the stitcher is matching against and the one that
+    // was before it: that one is the base again when a half painted frame is taken back.
+    let bases = [];
+    let left = false;         // was the last frame left out as half painted?
 
-    for (const scrollY of scrolls) {
-        const frame = viewport(page, scrollY, frameHeight, chrome);
-        const d = stitcher.push(frame);
+    // Nothing follows the last frame: if it was left out, the caller shows it once more.
+    for (const step of [...scrolls, scrolls.at(-1)]) {
+        const again = statuses.length === scrolls.length;
+        if (again && !left) break;
+        const frame = viewport(page, step.y ?? step, frameHeight, chrome);
+        const shown = Array.from({ length: frameHeight }, (_, y) => (step.y ?? step) + y);
+        if (step.y !== undefined) paintHalf(frame, shown, page, step, chrome);
+        const d = stitcher.push(frame, { again });
         statuses.push(d.status);
+        left = !!d.half;
 
-        // `base` rows come from the PREVIOUS frame, which is why the caller has to keep it.
-        if (d.base) {
-            for (let y = d.base.top; y < d.base.top + d.base.height; y++) rows.push(baseScroll + y);
+        if (d.undo) {
+            const { base, add } = d.undo;
+            if (base) rows.length = 0;
+            else if (add) rows.splice(add.side === 'top' ? 0 : rows.length - add.height, add.height);
+            bases.shift();
         }
+        // `base` rows come from the PREVIOUS frame, which is why the caller has to keep it.
+        if (d.base) rows.push(...bases[0].slice(d.base.top, d.base.top + d.base.height));
         if (d.add) {
-            const added = [];
-            for (let y = d.add.top; y < d.add.top + d.add.height; y++) added.push(scrollY + y);
+            const added = shown.slice(d.add.top, d.add.top + d.add.height);
             if (d.add.side === 'top') rows.unshift(...added);
             else rows.push(...added);
         }
 
         // The stitcher advances its base on a commit and on 'seen'; it holds it otherwise.
-        if (d.status === 'need-more' || d.status === 'seen' || d.base || d.add) baseScroll = scrollY;
+        if (d.status === 'need-more' || d.status === 'seen' || d.base || d.add) bases = [shown, bases[0]];
         if (d.status === 'full') break;
     }
     return { stitcher, rows, statuses };
+}
+
+// A frame caught while the page was being painted, { y, old, line }: scrolled to `y`, but from row
+// `line` down it still shows the picture before, scrolled to `old`. Without a `line` the old
+// picture has been moved already and only the rows that came in are missing, still blank.
+function paintHalf(frame, shown, page, { y, old, line }, chrome) {
+    const before = viewport(page, old, frame.height, chrome);
+    for (let r = 0; r < frame.height; r++) {
+        const at = r * frame.width * 4, end = at + frame.width * 4;
+        if (line === undefined ? r + y - old < 0 || r + y - old >= frame.height : r >= line) {
+            if (line === undefined) frame.data.fill(255, at, end);
+            else frame.data.set(before.data.subarray(at, end), at);
+            shown[r] = line === undefined ? -1 : old + r;
+        }
+    }
 }
 
 // The strip must be strictly consecutive page rows: any repeat is a duplicated band, any
@@ -434,6 +461,136 @@ test('scrolling past the region is rejected, and the capture recovers afterwards
     const jumps = content.filter((r, i) => i > 0 && r !== content[i - 1] + 1);
     assert.equal(jumps.length, 0, 'a gap was silently spliced into the output');
     assert.ok(content[content.length - 1] < 3000 + frameH, 'content past the flick should not be welded on');
+});
+
+// The automatic scroll sends no more than this ahead of what it has seen (autoscroll.js), so
+// it has to be the truth: one row less is still followed, one row more is not.
+test('reach is how far a frame may move and still be matched', () => {
+    const page = makePage(128, 3000, { seed: 71 });
+    for (const chrome of [{}, { header: 60, footer: 30 }]) {
+        const stitcher = createStitcher();
+        const at = (y) => stitcher.push(viewport(page, y, 540, chrome));
+        assert.equal(stitcher.reach, 0, 'nothing is known before the first frame');
+        at(0);
+        const first = stitcher.reach;
+        assert.equal(at(first + 1).status, 'reject');
+        assert.equal(at(first).status, 'append');
+        const second = stitcher.reach;
+        assert.ok(second > first, 'the band widens once the pinned bars are known');
+        assert.equal(at(first + second + 1).status, 'reject');
+        assert.equal(at(first + second).status, 'append');
+    }
+});
+
+// Seen on GitHub's Windows machines, two or three captures in a hundred frames apart: the stream
+// hands over a frame whose upper part is the new picture and whose lower part is still the one
+// before. The rows it brought were wrong, and the picture had a strip twice and lacked another.
+// Only the next frame can tell; what the half painted one gave is then taken back.
+test('a frame caught half painted leaves nothing behind', () => {
+    const page = makePage(128, 4000, { seed: 23 });
+    const frameH = 600;
+    for (const chrome of [{}, { header: 60, footer: 40 }]) {
+        // Two steps have to stay within reach: a frame that is mostly old counts as not moved.
+        for (const step of [60, -60, 100, -100]) {
+            for (const line of [30, 430, 555]) {
+                // On the very first movement, in the middle, and on the last one: the page then
+                // stands still, but its whole picture is one more frame.
+                for (const torn of [1, 5, 10]) {
+                    const start = step > 0 ? 0 : 3000;
+                    const at = (i) => start + i * step;
+                    const scrolls = [];
+                    for (let i = 0; i <= 10; i++) scrolls.push(i === torn ? { y: at(i), old: at(i - 1), line } : at(i));
+                    scrolls.push(at(10));
+
+                    const label = `${JSON.stringify(chrome)}, step ${step}, line ${line}, frame ${torn}`;
+                    const { rows, stitcher } = replay(page, scrolls, frameH, chrome);
+                    assertContiguous(rows, label);
+                    const top = Math.min(at(0), at(10)), bottom = Math.max(at(0), at(10)) + frameH;
+                    assert.equal(rows[0], top + stitcher.headerHeight, `${label}: first row`);
+                    assert.equal(rows.at(-1), bottom - stitcher.footerHeight - 1, `${label}: last row`);
+                    assert.equal(stitcher.height, rows.length, `${label}: the stitcher and the strip disagree`);
+                }
+            }
+        }
+    }
+});
+
+test('two half painted frames in a row leave nothing behind either', () => {
+    const page = makePage(128, 4000, { seed: 29 });
+    const scrolls = [0, 70, 140, { y: 210, old: 140, line: 420 }, { y: 280, old: 210, line: 250 }, 350, 420, 420];
+    const { rows, stitcher } = replay(page, scrolls, 600);
+    assertContiguous(rows, 'two in a row');
+    assert.equal(rows.length, 420 + 600);
+    assert.equal(stitcher.halves, 2);
+});
+
+test('rows that were not painted yet are taken from the next frame', () => {
+    const page = makePage(128, 4000, { seed: 31 });
+    for (const step of [90, -90]) {
+        const at = (i) => 1500 + i * step;
+        const scrolls = [at(0), at(1), at(2), { y: at(3), old: at(2) }, at(4), { y: at(5), old: at(4) }, at(5)];
+        const { rows, stitcher } = replay(page, scrolls, 600);
+        assertContiguous(rows, `step ${step}`);
+        assert.equal(rows.length, 5 * 90 + 600);
+        assert.equal(stitcher.halves, 2);
+    }
+});
+
+// A bar that comes up late at the bottom, going up: the next frame has it in the same place, just
+// like a half painted one that still is the picture before it down there. It is left out, and at
+// the end of the page nothing follows. The caller shows it once more; its rows must not be lost.
+test('a frame that only looks half painted is taken at the second look', () => {
+    const page = makePage(128, 4000, { seed: 41 });
+    const bar = viewport(page, 3900, 48);
+    const stitcher = createStitcher();
+    const at = (y, { covered = true, again } = {}) => {
+        const frame = viewport(page, y, 600);
+        if (covered) frame.data.set(bar.data, 552 * 128 * 4);
+        return stitcher.push(frame, { again });
+    };
+    for (const y of [240, 180, 120]) at(y, { covered: false });
+    at(60);
+    const first = at(0);
+    assert.deepEqual([first.status, first.half, stitcher.height], ['idle', true, 780]);
+    assert.deepEqual([at(0, { again: true }).status, stitcher.height], ['append', 840]);
+    assert.deepEqual([at(0).status, stitcher.height], ['idle', 840]);
+});
+
+// Blank rows that did not change with the first movement count as a pinned bar, and what is under
+// a bar is not compared. The caller puts those rows at the end of the picture, from the frame that
+// gave that end: were they not painted yet in it, it has to take them from the next one.
+test('sticky rows that were still blank are asked for again', () => {
+    const page = makePage(128, 4000, { seed: 43 });
+    const stitcher = createStitcher();
+    const at = (y, { blank = 0 } = {}) => {
+        const frame = viewport(page, y, 600);
+        if (blank) frame.data.fill(255, (600 - blank) * 128 * 4);
+        return stitcher.push(frame);
+    };
+    at(0, { blank: 20 });
+    at(60, { blank: 20 });
+    assert.equal(stitcher.footerHeight, 20);
+
+    assert.equal(at(80, { blank: 20 }).status, 'append');
+    const painted = at(80);
+    assert.deepEqual([painted.status, painted.rest], ['idle', ['bottom']]);
+    // Not when it is the page that moved, by a single row: they belong to some other place then.
+    assert.deepEqual([at(81).status, at(81).rest], ['idle', []]);
+    assert.deepEqual([at(140).status, at(140).rest], ['append', []]);
+});
+
+// Pinned bars stay behind when the page moves and a video changes under it: neither is the
+// other half of a frame, and nothing may be taken back for them.
+test('what does not move with the page is no half painted frame', () => {
+    const page = makePage(128, 4000, { seed: 37 });
+    const scrolls = [];
+    for (let y = 0; y <= 1200; y += 60) scrolls.push(y);
+    for (const chrome of [{ header: 60, footer: 40 }, { live: { top: 480, rows: 120 } }, { live: { top: 0, rows: 90 } },
+        { header: 60, live: { top: 250, rows: 100 } }]) {
+        const { rows, stitcher } = replay(page, scrolls, 600, chrome);
+        assert.equal(stitcher.halves, 0, JSON.stringify(chrome));
+        assertContiguous(rows, JSON.stringify(chrome));
+    }
 });
 
 test('the output cap stops the capture instead of growing without bound', () => {

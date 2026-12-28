@@ -33,7 +33,7 @@
 name: Build and Release (Tauri)
 
 on:
-  # Elle tetikleme yalnız DERLER (paketleri artifact olarak bırakır); yayın yalnız
+  # Elle tetikleme derler ve paketleri SINAR (artifact olarak bırakır); yayın yalnız
   # `tauri-v*` etiketinde yapılıyor.
   workflow_dispatch:
   push:
@@ -243,9 +243,17 @@ jobs:
         shell: bash
         run: security delete-keychain "$CB_SIGN_KEYCHAIN" || true
 
+  # Paket kullanıcıya kendiliğinden kurulacak: yayından ÖNCE GitHub'ın Mac ve Windows
+  # makinelerinde önceki sürümden güncellenip gerçek tuş ve fareyle kullanılıyor
+  # (test-package.yml). Biri bile düşerse yayın işi başlamıyor.
+  sinama:
+    name: Sınama
+    needs: build
+    uses: ./.github/workflows/test-package.yml
+
   publish:
     name: Yayın
-    needs: build
+    needs: [build, sinama]
     if: startsWith(github.ref, 'refs/tags/tauri-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -52,6 +52,9 @@ npx tauri build --bundles app
      testler yayından ÖNCE koşuyor;
    * macOS arm64 (**CopyBoard Dev** ile imzalı, imza ölçülerek doğrulanıyor) ve Windows
      NSIS paketleri, güncelleyici için de imzalı (`.sig`);
+   * **paket sınaması**: paketler GitHub'ın Mac ve Windows makinelerinde önceki sürümden
+     güncellenip gerçek tuş ve fareyle kullanılıyor. Geçmezse **yayın yapılmaz** — bkz.
+     [aşağısı](#paket-sınaması-yayından-önce);
    * `tauri-vX.Y.Z` **ön sürüm** release'i: DMG, `-setup.exe`, `.app.tar.gz`,
      `latest.json`;
    * sabit `tauri-updater` ön sürümündeki `latest.json` güncellenir ve kanalın yeni
@@ -59,6 +62,54 @@ npx tauri build --bundles app
 
    Taslak yok: release doğrudan yayımlanıyor. Kurulu uygulamalar açılıştan 5 sn
    sonra kanalı okuyup güncelleme diyaloğunu açıyor.
+
+## Paket sınaması (yayından önce)
+
+`.github/workflows/test-package.yml`, paketleme ile yayın arasında koşuyor: macOS 26,
+macOS 15 ve Windows'ta aynı anda, ~5 dakika. Birim testleri uygulamanın parçalarını
+sınıyor; bu, kullanıcının alacağı **paketin kendisini** kullanıyor:
+
+1. Bir önceki yayın kurulur ve açılır. Yeni sürümü kendisi önerir, **Güncelle**'ye
+   basılır, yeni sürümle geri gelir. Eski sürüm değiştirilmiyor: sınama makinesinde
+   github.com'un yerine, yayınlanacak dosyaları yayınlanacakları adreslerden veren küçük
+   bir sunucu geçiyor (`test/e2e/prepare.mjs`).
+2. Yeni sürüm kullanılır: hızlı yapıştır (Mac'te tam ekran uygulamada ve ikinci ekranda
+   da), ana pencere ve güncellemeden önceki geçmiş, ekran görüntüsü, metin okuma, video
+   kaydı ve bildirimi, Windows'ta görev çubuğu düğmesi. Kaydedilen her video
+   denetleniyor.
+
+**Sonuç** koşunun özet sayfasında (Actions → koşu): düşen denetimler tek tek yazıyor.
+Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…` dosyalarında, 14 gün.
+
+**Geçmezse** hiçbir şey yayınlanmamıştır; sürüm sayfası da oluşmaz:
+
+* *"The job was not acquired by Runner…"*: GitHub boş Mac bulamamış, sınama hiç
+  koşmamış. Koşunun sayfasında **Re-run failed jobs**; derleme yinelenmez.
+* **Uygulamada hata:** düzelt, commit et, etiketi yeni commit'e taşı:
+
+  ```bash
+  git push origin :refs/tags/tauri-vX.Y.Z
+  git tag -f tauri-vX.Y.Z && git push origin tauri-vX.Y.Z
+  ```
+
+* **Sınama eskimiş:** bir düğmenin kimliği, varsayılan bir kısayol ya da pencerenin
+  düzeni bilerek değişti. `test/e2e/` da aynı değişiklikle güncellenir. (Pencere
+  boyutları Rust kaynağından okunuyor, onlar kendiliğinden uyar.)
+
+**Etiketlemeden denemek:** derleyip sınar, yayınlamaz.
+
+```bash
+gh workflow run release-tauri.yml --ref tauri-migration
+```
+
+Yayındaki bir sürümü yeniden sınamak için (derlemez):
+
+```bash
+gh workflow run test-package.yml --ref tauri-migration -f surum=3.3.0
+```
+
+Betikler makinenin izinlerini, sertifikalarını ve hosts dosyasını değiştirdiği için
+GitHub Actions dışında çalışmayı reddediyor.
 
 ## Güncelleyici
 

@@ -78,6 +78,10 @@ sınıyor; bu, kullanıcının alacağı **paketin kendisini** kullanıyor:
    kaydı ve bildirimi, Windows'ta görev çubuğu düğmesi. Kaydedilen her video
    denetleniyor.
 
+**Sınanmayanlar:** kaydırmalı yakalama, renk kodu alma, görüntüleyici (çizim, kırpma,
+karşılaştırma), favoriler ve notlar, yüzen araç, ayarlar, kayıtta ses. Yeşil sonuç bunlar
+için bir şey söylemez; sürümde bunlardan biri değiştiyse yayından önce elle bakılmalı.
+
 **Sonuç** koşunun özet sayfasında (Actions → koşu): düşen denetimler tek tek yazıyor.
 Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…` dosyalarında, 14 gün.
 
@@ -96,7 +100,8 @@ Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…
   düzeni bilerek değişti. `test/e2e/` da aynı değişiklikle güncellenir. (Pencere
   boyutları Rust kaynağından okunuyor, onlar kendiliğinden uyar.)
 
-**Etiketlemeden denemek:** derleyip sınar, yayınlamaz.
+**Etiketlemeden denemek:** derleyip sınar, yayınlamaz. (`gh`, bu depoya yazabilen hesapla
+oturum açmış olmalı.)
 
 ```bash
 gh workflow run release-tauri.yml --ref tauri-migration

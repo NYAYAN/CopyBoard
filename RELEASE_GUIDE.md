@@ -97,9 +97,11 @@ Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…
   git tag -f tauri-vX.Y.Z && git push origin tauri-vX.Y.Z
   ```
 
-* **Kaydırmalı yakalama "sayfanın son … satırı yok" diyorsa** uygulamanın bilinen hatası
-  (`docs/CHECKLIST.md` C7): otomatik kaydırma sayfayı kaybediyor, macOS 26'da şimdiye dek her
-  seferinde. Düzelene dek yayın burada durur; **Re-run failed jobs** çoğu zaman yetmez.
+* **Kaydırmalı yakalama "sayfanın son … satırı yok" diyorsa** otomatik kaydırma sayfayı
+  kaybetmiştir. Neden kaybettiği günlüğün `PERF kaydırma` satırlarında: `gecikme` sayfanın kaç
+  ms geç tepki verdiği, `px/tık` bir tıkın boyu (bu sayfada 40 olmalı), `seek` kayıp sayfanın
+  arandığı. Kuralı `src/renderer/scroller/autoscroll.js`'in başında yazıyor. "… satır
+  yineleniyor" diyorsa yarım çizilmiş bir kare gözden kaçmıştır (`docs/CHECKLIST.md` C10).
 * **Sınama eskimiş:** bir düğmenin kimliği, varsayılan bir kısayol ya da pencerenin
   düzeni bilerek değişti. `test/e2e/` da aynı değişiklikle güncellenir. (Pencere
   boyutları Rust kaynağından okunuyor, onlar kendiliğinden uyar.)

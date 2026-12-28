@@ -507,7 +507,10 @@ pub fn window_ready(app: &tauri::AppHandle, label: &str, address: Option<&str>) 
     if let Some(meta) = pending {
         log::debug!("{label}: kare bekliyordu, dinleyici kuruldu — şimdi teslim ediliyor");
         crate::windows::emit_to(app, label, "capture-screen", meta);
+        return;
     }
+    #[cfg(target_os = "windows")]
+    crate::windows::capture_pool::rehearse(app, label);
 }
 
 /// Overlay kapandı — el sıkışma durumunu temizle ki sonraki yakalama taze başlasın.
@@ -546,6 +549,11 @@ pub(crate) fn is_waiting_for(app: &tauri::AppHandle, label: &str, address: &str)
         .unwrap()
         .get(label)
         .is_some_and(|p| p.address == address && !p.ready)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn is_page_ready(app: &tauri::AppHandle, label: &str) -> bool {
+    app.state::<CaptureState>().pages.lock().unwrap().get(label).is_some_and(|p| p.ready)
 }
 
 #[cfg(target_os = "windows")]
@@ -941,7 +949,9 @@ pub async fn snip_ready(window: tauri::WebviewWindow, page: Option<String>) {
             if crate::qa_overlay::intercept(app) {
                 return;
             }
+            crate::windows::capture_pool::present(app, &target, bu_ekranda);
         }
+        #[cfg(not(target_os = "windows"))]
         if bu_ekranda {
             // ── SIRA ÖNEMLİ: activate ÖNCE, show SONRA ──────────────────────
             //
@@ -988,11 +998,7 @@ pub async fn snip_ready(window: tauri::WebviewWindow, page: Option<String>) {
         if crate::platform::macos::order_front(&target).is_ok() {
             return;
         }
-        // Windows'ta da `show()` pencereyi etkinleştiriyor.
-        #[cfg(target_os = "windows")]
-        if crate::platform::show_inactive(&target).is_ok() {
-            return;
-        }
+        #[cfg(not(target_os = "windows"))]
         let _ = target.show();
     });
 
@@ -1067,6 +1073,24 @@ fn accepts_ready(app: &tauri::AppHandle, label: &str, address: Option<&str>) -> 
             .unwrap()
             .get(label)
             .is_some_and(|p| address == Some(p.address.as_str()))
+}
+
+/// Sayfa, penceresi gösterildikten sonra bir kare çizdi (Windows, bkz.
+/// `windows::capture_pool::painted`).
+#[tauri::command]
+pub async fn snip_shown(window: tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        let (app, label) = (window.app_handle().clone(), window.label().to_string());
+        if let (true, Some(ms)) = (in_session(&app, &label), elapsed_since_begin_ms()) {
+            log::info!("PERF ilk gösterimde kare {label} +{ms} ms");
+        }
+        let _ = window
+            .app_handle()
+            .run_on_main_thread(move || crate::windows::capture_pool::painted(&app, &label));
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
 }
 
 /// Bir monitörde yeni seçim başladı → DİĞER monitörlere seçimlerini temizlemelerini

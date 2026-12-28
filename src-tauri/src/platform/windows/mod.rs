@@ -176,21 +176,35 @@ pub fn order_front(window: &tauri::WebviewWindow) -> Result<(), String> {
 /// gizlerken solduruyor. Tam ekran overlay'de bu bir takılma gibi görünüyor; widget'ta
 /// ise solan hayalet, hemen ardından alınan ekran görüntüsüne giriyor.
 pub fn disable_transitions(window: &tauri::WebviewWindow) {
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
-    let Ok(hwnd) = hwnd_of(window) else { return };
-    let on = BOOL(1);
-    // SAFETY: canlı HWND; öznitelik BOOL bekliyor, boyut birlikte veriliyor.
-    let set = unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_TRANSITIONS_FORCEDISABLED,
-            &on as *const BOOL as *const core::ffi::c_void,
-            std::mem::size_of::<BOOL>() as u32,
-        )
-    };
-    if let Err(e) = set {
+    use windows::Win32::Graphics::Dwm::DWMWA_TRANSITIONS_FORCEDISABLED;
+    if let Err(e) = set_dwm_flag(window, DWMWA_TRANSITIONS_FORCEDISABLED, true) {
         log::debug!("{}: pencere animasyonu kapatılamadı: {e}", window.label());
     }
+}
+
+/// Pencereyi örter ya da örtüyü kaldırır. Örtülü pencere Windows'a göre GÖRÜNÜR: çiziliyor
+/// ve birleştiriliyor. Yalnız ekrana gelmiyor, tıklamalar da altındakine geçiyor.
+pub fn set_cloaked(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    set_dwm_flag(window, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, on)
+}
+
+fn set_dwm_flag(
+    window: &tauri::WebviewWindow,
+    attribute: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE,
+    on: bool,
+) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    let value = BOOL::from(on);
+    // SAFETY: canlı HWND; öznitelik BOOL bekliyor, boyut birlikte veriliyor.
+    unsafe {
+        windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            &value as *const BOOL as *const core::ffi::c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        )
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// Az önceki pencere değişikliği ekrana yansıyana dek bekler.

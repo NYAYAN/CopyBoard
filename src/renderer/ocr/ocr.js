@@ -36,7 +36,7 @@
 })();
 
 const canvas = document.getElementById('screen-canvas');
-const ctx = canvas.getContext('2d');
+const ctx = CanvasGuard.durable(canvas, paintScreen);
 const selectionBox = document.getElementById('selection-box');
 const overlay = document.getElementById('overlay');
 

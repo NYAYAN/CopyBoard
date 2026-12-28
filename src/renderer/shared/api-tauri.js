@@ -184,6 +184,65 @@
             });
     }
 
+    // ── Yakalama overlay'inin gösterimi (Windows) ───────────────────────────
+    // Orada pencere oturumlar arasında yaşıyor ve gösterildiği an ekrana, o ana dek
+    // çizilmiş SON kare geliyor. Bu yüzden sayfa yüklenirken değil, görüntüsü gelince
+    // çizilmeye başlıyor: bayat kare görünse bile saydam, altında canlı masaüstü var.
+    const root = document.documentElement;
+    const persistentOverlay =
+        boot.platform === 'win32' && /^capture-/.test(LISTEN_TARGET?.target.label);
+    let rehearsing = false;
+    if (persistentOverlay) root.style.visibility = 'hidden';
+
+    // Sayfanın şimdiki hâli ekrana gidince haber verir. Tarayıcı birkaç kareyi iç içe
+    // yürütüyor (çizim, ekran kartı, sunum): ikinci geri çağrı geldiğinde ilk kare soğuk
+    // açılışta hâlâ yoldaydı (14 ms bayat görüntü ölçüldü), dördüncüde değil. Çizim yüzeyi
+    // silinmiş bir katman varsa kareler o geri gelip yeniden çizilince sayılıyor.
+    function reportPaint(frames = 4) {
+        requestAnimationFrame(() => {
+            if (window.CanvasGuard?.intact() === false) {
+                reportPaint();
+                return;
+            }
+            if (frames > 1) {
+                reportPaint(frames - 1);
+                return;
+            }
+            root.style.opacity = '';
+            send('snip_shown');
+        });
+    }
+
+    // Prova: gerçek yakalamanın yolundan boş bir kare geçiyor (bkz.
+    // windows/capture_pool.rs, `rehearse`).
+    function rehearse(cb, [width, height]) {
+        rehearsing = true;
+        cb(new ImageData(width, height), 'draw', '', '', width, height, false);
+    }
+
+    // Saydamlık gözle görülmeyecek kadar oynuyor: yalnız değişen köşe değil, bütün sayfa
+    // yeniden çiziliyor.
+    function repaintAll() {
+        root.style.opacity = '0.999';
+        reportPaint();
+    }
+
+    // Çizim yüzeyi bir daha geri gelmeyecek sayfa yakalamayı gösteremez (bkz.
+    // canvas-guard.js). Kullanıcı kapatıp yeniden alarak düzeltiyordu; aynısı kendiliğinden
+    // oluyor: taze sayfa, yeni kare. Kaç kez denendiğini ana süreç sayıyor.
+    const START_OVER = 'capture-start-over';
+    function startOver() {
+        sessionStorage.setItem(START_OVER, '1');
+        location.reload();
+    }
+    function resumeAfterStartOver() {
+        if (sessionStorage.getItem(START_OVER)) {
+            sessionStorage.removeItem(START_OVER);
+            window.api.sendDebugLog('çizim yüzeyi geri gelmemişti: taze sayfa yeni kare istiyor');
+            window.api.retryCapture();
+        }
+    }
+
     // ── Henüz taşınmamış kanallar ───────────────────────────────────────────
     // Faz 1 yalnız çekirdeği taşıyor. Kalan metotlar TANIMLI kalıyor: renderer
     // açılışta bunların bir kısmını çağırıyor ve `undefined is not a function`
@@ -269,8 +328,17 @@
         // Bunun yerine ana süreç METADATA itiyor, kareyi buradan ÇEKİYORUZ
         // (`take_capture_frame` ham ArrayBuffer döndürüyor). snipper.js bunu fark
         // etmiyor: eski imza aynen korunuyor.
-        onCaptureScreen: (cb) =>
-            ready(on('capture-screen', async (meta) => {
+        onCaptureScreen: (cb) => {
+            if (persistentOverlay) {
+                ready(on('capture-rehearsal', (size) => rehearse(cb, size)));
+                ready(on('capture-shown', repaintAll));
+            }
+            const listening = ready(on('capture-screen', async (meta) => {
+                rehearsing = false; // yarıda kalan prova gerçek yakalamayı susturmasın
+                if (persistentOverlay && window.CanvasGuard?.hopeless()) {
+                    startOver();
+                    return;
+                }
                 let bytes = null;
                 try {
                     bytes = (meta.raw && await takeSharedFrame()) || await invoke('take_capture_frame');
@@ -304,9 +372,21 @@
                 }
                 cb(bytes, meta.mode, meta.sourceId, meta.quality,
                    meta.width, meta.height, meta.multiMonitor);
-            })),
+            }));
+            if (persistentOverlay) listening.then(resumeAfterStartOver);
+            return listening;
+        },
         onCaptureReset: (cb) => on('capture-reset', cb),
-        notifyReady: () => send('snip_ready', { page: PAGE }),
+        notifyReady: () => {
+            root.style.visibility = '';
+            // `snip_ready` pencereyi kullanıcıya gösterir; prova bunu istemiyor.
+            if (rehearsing) {
+                rehearsing = false;
+                reportPaint();
+                return;
+            }
+            send('snip_ready', { page: PAGE });
+        },
         retryCapture: () => send('capture_retry'),
         claimCaptureMonitor: () => send('capture_claim_monitor'),
         closeSnipper: () => send('snip_close'),

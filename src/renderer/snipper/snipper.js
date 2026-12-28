@@ -37,7 +37,7 @@
 
 const t = (s, v) => (typeof window !== 'undefined' && window.CopyBoardI18n ? window.CopyBoardI18n.t(s, v) : s);
 const canvas = document.getElementById('screen-canvas');
-const ctx = canvas.getContext('2d');
+const ctx = CanvasGuard.durable(canvas, paintScreen);
 const overlayCanvas = document.getElementById('overlay-canvas');
 const overlayCtx = overlayCanvas.getContext('2d');
 const drawCanvas = document.getElementById('draw-canvas');
@@ -208,6 +208,12 @@ function clearOverlay() {
 
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
+
+CanvasGuard.redrawable(overlayCanvas, repaintOverlay);
+CanvasGuard.redrawable(drawCanvas, () => {
+    initDrawCtx();
+    undo(); // the last snapshot predates the last stroke; that one is gone
+});
 
 // --- Preload Verification ---
 if (!window.api) {

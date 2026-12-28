@@ -19,7 +19,7 @@ import { createStitcher } from './stitcher.js';
 const t = (s, v) => (typeof window !== 'undefined' && window.CopyBoardI18n ? window.CopyBoardI18n.t(s, v) : s);
 
 const canvas = document.getElementById('screen-canvas');
-const ctx = canvas.getContext('2d');
+const ctx = CanvasGuard.durable(canvas, paintScreen);
 const overlayCanvas = document.getElementById('overlay-canvas');
 const overlayCtx = overlayCanvas.getContext('2d');
 const selectionBox = document.getElementById('selection-box');
@@ -315,6 +315,7 @@ function resizeCanvas() {
 }
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
+CanvasGuard.redrawable(overlayCanvas, repaintOverlay);
 
 if (!window.api) {
     alert('CRITICAL: window.api is UNDEFINED! Preload script failed to load.');

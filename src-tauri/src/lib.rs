@@ -145,6 +145,7 @@ pub fn run() {
             capture::share_capture_frame,
             capture::capture_retry,
             capture::snip_ready,
+            capture::snip_shown,
             capture::capture_claim_monitor,
             capture::snip_close,
             commands::capture::snip_copy_image,
@@ -1019,9 +1020,10 @@ pub fn run() {
                     })
                     .unwrap_or_else(|| "?".into());
                 log::info!(
-                    "sürüm {} · binary {} · derleme {tarih}",
+                    "sürüm {} · binary {} · derleme {tarih} · webview {}",
                     app.package_info().version,
-                    yol.map(|p| p.display().to_string()).unwrap_or_else(|_| "?".into())
+                    yol.map(|p| p.display().to_string()).unwrap_or_else(|_| "?".into()),
+                    tauri::webview_version().unwrap_or_else(|_| "?".into())
                 );
             }
 

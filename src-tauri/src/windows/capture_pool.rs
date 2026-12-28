@@ -20,7 +20,10 @@
 //! tıklama geçirgenliği, içerik koruması, üstte olma ([`acquire`]) ve sayfanın el
 //! sıkışması (`capture::Handshake`).
 //!
-//! Buradaki işlevler ana thread'de koşuyor; [`prewarm`] ve [`refresh`] kendileri devrediyor.
+//! Bir de penceresinin İLK gösterimi var: o sonrakilere benzemiyor (bkz. [`rehearse`]).
+//!
+//! Buradaki işlevler ana thread'de koşuyor; [`prewarm`], [`refresh`] ve [`rehearse`]
+//! kendileri devrediyor.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
@@ -29,10 +32,13 @@ use std::time::{Duration, Instant};
 
 use tauri::{Manager, WebviewWindow};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2ProcessFailedEventArgs, ICoreWebView2ProcessFailedEventArgs2,
     COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_REASON,
 };
 use webview2_com::ProcessFailedEventHandler;
+use windows::core::Interface;
 
 use super::capture::{build_window, is_content_protected, label_for, url_for, PREFIX};
 use crate::capture;
@@ -61,6 +67,45 @@ static REBUILDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static REPLACING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Overlay'lerin son çökme anı.
 static CRASHES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+/// Overlay → en son gösterimi. Kaydı olmayanın ekrana gidecek hazır bir karesi yok: hiç
+/// gösterilmedi ya da ekran kartı süreci o zamandan beri yeniden başladı.
+static SHOWN: Mutex<BTreeMap<String, Shown>> = Mutex::new(BTreeMap::new());
+/// Şu an örtülü duran overlay'ler: neden ve ne zamandan beri.
+static VEILED: Mutex<BTreeMap<String, (Veil, Instant)>> = Mutex::new(BTreeMap::new());
+/// Bu bilgisayarda örtülü bir pencere en az bir kez kare çizdi (bkz. [`Veil::patience`]).
+static PAINTS_VEILED: AtomicBool = AtomicBool::new(false);
+/// Ön kurulum bitti. Provalar ondan sonra: her biri sayfasını yenileyerek bitiyor ve sıradaki
+/// pencerenin kurulmasıyla aynı ana denk gelmesin (kurulum ana thread'i tutuyor).
+static PREWARMED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Shown {
+    size: (u32, u32),
+    /// Kullanıcıya mı gösterildi, yoksa yalnız provada mı?
+    to_user: bool,
+}
+
+/// Overlay neden örtülü (`os::set_cloaked`) gösteriliyor?
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Veil {
+    Rehearsal,
+    /// `focus`: klavye bu overlay'de.
+    FirstShow { focus: bool },
+}
+
+impl Veil {
+    /// Sayfa bu sürede kare çizmezse örtü beklemeden kalkıyor: görünmeyen ama klavyeyi
+    /// alacak bir overlay ekranda bırakılamaz.
+    ///
+    /// Uzun olanı, yeniden başlayan ekran kartı süreci için: o gelene dek (burada 1–4 sn)
+    /// sayfa çizemiyor, örtüsüz pencere ise boş duruyor. Örtülüyken hiç çizmeyen bir
+    /// bilgisayar varsa orada her açılışın ilk çekimi bu kadar gecikirdi; çizebildiği
+    /// görülene dek ilk gösterim kısa bekliyor.
+    fn patience(self) -> Duration {
+        let proven = PAINTS_VEILED.load(Ordering::Relaxed);
+        Duration::from_secs(if proven || self == Veil::Rehearsal { 5 } else { 1 })
+    }
+}
 
 /// `/snipper/snipper.html?n=7`. Sorgu dizgesini varlık çözücü yok sayıyor; tek işi, aynı
 /// sayfanın iki yüklenişini ayırt edilebilir kılmak.
@@ -85,6 +130,13 @@ pub fn acquire(
     let label = label_for(index);
     let path = url_for(mode);
     super::hit_test::clear(app, &label);
+    // Basış provanın üstüne geldi: pencere gizli başlasın.
+    if VEILED.lock().unwrap().contains_key(&label) {
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.hide();
+        }
+        unveil(app, &label);
+    }
 
     let window = match app.get_webview_window(&label) {
         Some(w) => {
@@ -121,6 +173,37 @@ pub fn before_show(app: &tauri::AppHandle, window: &WebviewWindow) {
     super::hit_test::invalidate(app, window.label());
 }
 
+/// Görüntüsü boyanmış overlay'i kullanıcıya gösterir. `focus`: imleç bu ekranda, klavye de
+/// buraya gelsin; öteki ekranlarınki etkinleştirilmeden gösteriliyor (`show()` ediyor).
+///
+/// Pencerenin ilk gerçek gösterimi ÖRTÜLÜ başlıyor ve örtü, sayfa pencere gösterildikten
+/// sonra bir kare çizince kalkıyor ([`painted`]). Sayfanın "hazırım"ı kare daha ekrana
+/// sunulmadan geliyor; prova yetişmediyse o ana dek görünen, WebView2'nin hiç çizilmemiş
+/// yüzeyi oluyordu.
+pub fn present(app: &tauri::AppHandle, window: &WebviewWindow, focus: bool) {
+    let label = window.label();
+    unveil(app, label);
+    let seen = SHOWN.lock().unwrap().get(label).copied();
+    let first = seen != size_of(window).map(|size| Shown { size, to_user: true });
+    let veiled = first && veil(app, window, Veil::FirstShow { focus });
+    if focus {
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else {
+        show_without_focus(window);
+    }
+    note_shown(window, true);
+    if veiled {
+        super::emit_to(app, label, "capture-shown", ());
+    }
+}
+
+fn show_without_focus(window: &WebviewWindow) {
+    if os::show_inactive(window).is_err() {
+        let _ = window.show();
+    }
+}
+
 /// Overlay'i oturumdan çıkarır: gizler ve sayfasını bir sonraki basış için tazeler.
 pub fn dismiss(app: &tauri::AppHandle, label: &str) {
     super::hit_test::clear(app, label);
@@ -136,6 +219,7 @@ pub fn dismiss(app: &tauri::AppHandle, label: &str) {
     if let Err(e) = window.hide() {
         log::warn!("{label}: gizlenemedi: {e}");
     }
+    unveil(app, label);
     let _ = window.set_ignore_cursor_events(false);
     load_page(app, &window, url_for(IDLE_MODE));
 }
@@ -188,6 +272,9 @@ fn build(
             capture::close_all(&h, None);
         }
         tauri::WindowEvent::Destroyed => {
+            // Aynı etiketle kurulacak pencere hiç gösterilmemiş olacak.
+            SHOWN.lock().unwrap().remove(&l);
+            VEILED.lock().unwrap().remove(&l);
             // İkisi de okunuyor: listede unutulan etiket bir daha yenilenemezdi.
             let (replacing, rebuilding) = (take(&REPLACING, &l), take(&REBUILDING, &l));
             if replacing && capture::in_session(&h, &l) {
@@ -280,7 +367,11 @@ fn watch_page(app: &tauri::AppHandle, label: &str, address: String) {
 /// bir sonraki basış ölü sayfadan cevap bekler, süre dolunca (`capture::OPEN_TIMEOUT`) boşa
 /// giderdi. Çökme oturum ortasındaysa da ekranda Esc'e cevap vermeyen bir örtü kalırdı.
 ///
-/// Yenisi de hemen çöküyorsa (bozuk WebView2, bellek bitti) bu sonsuza dek sürer ve ana
+/// Ekran kartı süreci ortak ve WebView2 onu kendisi yeniden başlatıyor; sayfa yaşamaya devam
+/// ediyor. Ama çizilmiş her şey onunla gidiyor: silinen tuvalleri sayfa onarıyor
+/// (`shared/canvas-guard.js`), pencerenin provası da ([`rehearse`]) burada yenileniyor.
+///
+/// Sayfanın yenisi de hemen çöküyorsa (bozuk WebView2, bellek bitti) bu sonsuza dek sürer ve ana
 /// thread'i meşgul ederdi. O zaman pencere yalnız kaldırılıyor; basışta [`acquire`] kuruyor.
 fn rebuild_on_crash(app: &tauri::AppHandle, window: &WebviewWindow) {
     let (h, label) = (app.clone(), window.label().to_string());
@@ -288,10 +379,19 @@ fn rebuild_on_crash(app: &tauri::AppHandle, window: &WebviewWindow) {
         let failed = label.clone();
         let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-            if let Some(args) = args {
+            if let Some(args) = &args {
                 unsafe { args.ProcessFailedKind(&mut kind)? };
             }
-            // Ekran kartı ve yardımcı süreçleri WebView2 kendisi yeniden başlatıyor.
+            let why = args.as_ref().map(exit_details).unwrap_or_default();
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED {
+                log::warn!("{failed}: ekran kartı süreci gitti ({why}) — prova yenileniyor");
+                SHOWN.lock().unwrap().remove(&failed);
+                // Pencere kendi olayının içinden gösterilmiyor; ayrı thread işi kuyruğa bırakıyor.
+                let (h, label) = (h.clone(), failed.clone());
+                std::thread::spawn(move || rehearse(&h, &label));
+                return Ok(());
+            }
+            // Yardımcı süreçleri de WebView2 kendisi yeniden başlatıyor.
             if !matches!(
                 kind,
                 COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
@@ -305,7 +405,7 @@ fn rebuild_on_crash(app: &tauri::AppHandle, window: &WebviewWindow) {
                 .insert(failed.clone(), Instant::now())
                 .is_some_and(|last| last.elapsed() < CRASH_LOOP);
             log::error!(
-                "{failed}: sayfanın süreci çöktü (tür {}) — pencere {}",
+                "{failed}: sayfanın süreci çöktü (tür {}, {why}) — pencere {}",
                 kind.0,
                 if looping { "kaldırılıyor, basışta kurulacak" } else { "yenileniyor" }
             );
@@ -333,6 +433,20 @@ fn rebuild_on_crash(app: &tauri::AppHandle, window: &WebviewWindow) {
     });
     if let Err(e) = hooked {
         log::warn!("{}: çökme bildirimi kurulamadı: {e}", window.label());
+    }
+}
+
+/// Süreç neden gitti? Sahadan gelen günlükte sürücü hatasını bellek yetersizliğinden ayıran
+/// tek ipucu.
+fn exit_details(args: &ICoreWebView2ProcessFailedEventArgs) -> String {
+    let (mut reason, mut code) = (COREWEBVIEW2_PROCESS_FAILED_REASON::default(), 0);
+    let read = args.cast::<ICoreWebView2ProcessFailedEventArgs2>().and_then(|args| unsafe {
+        args.Reason(&mut reason)?;
+        args.ExitCode(&mut code)
+    });
+    match read {
+        Ok(()) => format!("neden {}, çıkış kodu {code:#x}", reason.0),
+        Err(e) => format!("nedeni okunamadı: {e}"),
     }
 }
 
@@ -399,6 +513,133 @@ fn resume(app: &tauri::AppHandle, label: &str) {
     });
 }
 
+// ── İlk gösterim ─────────────────────────────────────────────────────────────
+
+/// Overlay'i kullanıcı görmeden bir kez gösterip gizler. Herhangi bir thread'den.
+///
+/// ## Neden
+///
+/// Pencere gösterildiği an ekrana, o ana dek sunulmuş SON kare geliyor. İlk gösterimde bu
+/// ekran görüntüsü değil sayfanın yükleniş hâliydi: 40–280 ms, sonraki gösterimlerde hiç
+/// (ölçüldü, 2026-12-28). Aynısı pencerenin boyutu değişince (yeni monitör, çözünürlük) ve
+/// ekran kartı süreci yeniden başlayınca da oluyor.
+///
+/// Sahadaki belirti "ilk çekimde ekran beyaz, kapatıp yeniden alınca düzeliyor"du (A33).
+/// Beyazın kendisi silinen tuvallerdi (`shared/canvas-guard.js`); düzelten ise pencerenin
+/// ikinci kez, taze bir sayfayla açılmasıydı. Uygulama bunu artık önceden yapıyor: pencere
+/// örtülü gösteriliyor, sayfa gerçek yakalamanın yolundan boş bir kare çiziyor, sonra pencere
+/// gizlenip sayfası tazeleniyor ([`lift`]).
+pub fn rehearse(app: &tauri::AppHandle, label: &str) {
+    let (h, label) = (app.clone(), label.to_string());
+    let _ = app.run_on_main_thread(move || {
+        if !PREWARMED.load(Ordering::Acquire) {
+            return;
+        }
+        // Oturum sürüyorsa bu zaten gerçek gösterim; sayfa hazır değilse "hazırım" deyince.
+        if capture::is_active(&h) || !capture::is_page_ready(&h, &label) {
+            return;
+        }
+        let Some(window) = h.get_webview_window(&label) else { return };
+        let Some(monitor) = index_of(&label).and_then(|i| geom::all_monitors(&h).into_iter().nth(i))
+        else {
+            return;
+        };
+        let _ = place(&window, &monitor);
+        let seen = SHOWN.lock().unwrap().get(&label).map(|s| s.size);
+        // Örtülemeyen pencere gösterilmiyor: ekranda sahipsiz bir overlay belirirdi.
+        if seen == size_of(&window) || !veil(&h, &window, Veil::Rehearsal) {
+            return;
+        }
+        show_without_focus(&window);
+        // Karışık DPI: ölçek değişimi gizli pencereye ancak gösterilince uygulanabiliyor.
+        let _ = place(&window, &monitor);
+        note_shown(&window, false);
+        super::emit_to(&h, &label, "capture-rehearsal", size_of(&window));
+    });
+}
+
+/// Sayfanın, penceresi gösterildikten sonra çizdiği kare ekrana gitti.
+pub fn painted(app: &tauri::AppHandle, label: &str) {
+    if VEILED.lock().unwrap().contains_key(label) {
+        PAINTS_VEILED.store(true, Ordering::Relaxed);
+        lift(app, label);
+    }
+}
+
+/// Örtülü gösterim bitti: sayfa çizdi ya da süresi doldu.
+fn lift(app: &tauri::AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else { return };
+    let Some((why, since)) = VEILED.lock().unwrap().get(label).copied() else { return };
+    match why {
+        Veil::Rehearsal => {
+            log::info!("{label}: prova {} ms sürdü", since.elapsed().as_millis());
+            // Önce gizleniyor: örtüsü kalkan boş overlay bir an ekranda belirirdi.
+            if let Err(e) = window.hide() {
+                log::warn!("{label}: provadan sonra gizlenemedi: {e}");
+            }
+            unveil(app, label);
+            load_page(app, &window, url_for(IDLE_MODE));
+        }
+        Veil::FirstShow { focus } => {
+            unveil(app, label);
+            // Örtülüyken yapılan tıklama alttaki pencereye gitti ve klavyeyi ona verdi.
+            if focus {
+                let _ = window.set_focus();
+            }
+            // Ekrana gelen pencere bir kez de BAŞTAN AŞAĞI çiziliyor. Sonraki kareler yalnız
+            // değişen köşeyi (büyüteci) tazeliyor; eksik kalan bir yer öyle kalırdı.
+            super::emit_to(app, label, "capture-shown", ());
+        }
+    }
+}
+
+/// Pencereyi örter; [`Veil::patience`] içinde [`painted`] gelmezse örtü kendiliğinden
+/// kalkıyor. `false`: örtülemedi.
+fn veil(app: &tauri::AppHandle, window: &WebviewWindow, why: Veil) -> bool {
+    let label = window.label().to_string();
+    if let Err(e) = os::set_cloaked(window, true) {
+        log::warn!("{label}: örtülemedi ({why:?}): {e}");
+        return false;
+    }
+    let since = Instant::now();
+    VEILED.lock().unwrap().insert(label.clone(), (why, since));
+
+    let (h, patience) = (app.clone(), why.patience());
+    std::thread::spawn(move || {
+        std::thread::sleep(patience);
+        let inner = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            if VEILED.lock().unwrap().get(&label) == Some(&(why, since)) {
+                log::warn!("{label}: sayfa {patience:?} içinde kare çizmedi ({why:?}) — örtü kaldırılıyor");
+                lift(&inner, &label);
+            }
+        });
+    });
+    true
+}
+
+/// Örtüyü kaldırır; örtülü değilse dokunmaz.
+fn unveil(app: &tauri::AppHandle, label: &str) {
+    if VEILED.lock().unwrap().remove(label).is_none() {
+        return;
+    }
+    let Some(window) = app.get_webview_window(label) else { return };
+    if let Err(e) = os::set_cloaked(&window, false) {
+        log::error!("{label}: örtüsü kaldırılamadı, pencere yenileniyor: {e}");
+        rebuild(app, label);
+    }
+}
+
+fn size_of(window: &WebviewWindow) -> Option<(u32, u32)> {
+    window.inner_size().ok().map(|s| (s.width, s.height))
+}
+
+fn note_shown(window: &WebviewWindow, to_user: bool) {
+    if let Some(size) = size_of(window) {
+        SHOWN.lock().unwrap().insert(window.label().to_string(), Shown { size, to_user });
+    }
+}
+
 // ── Ön kurulum ───────────────────────────────────────────────────────────────
 
 /// Kısayolların ihtiyaç duyduğu webview'ları kullanıcı basmadan ÖNCE kurar.
@@ -417,6 +658,10 @@ pub fn prewarm(app: &tauri::AppHandle) {
         });
         step(&app, super::toast::prepare);
         log::info!("ön kurulum bitti");
+        PREWARMED.store(true, Ordering::Release);
+        for label in app.webview_windows().keys().filter(|l| index_of(l).is_some()) {
+            rehearse(&app, label);
+        }
     });
 }
 
@@ -457,6 +702,7 @@ fn prepare_one(app: &tauri::AppHandle) -> bool {
         for (i, m) in monitors.iter().enumerate() {
             if let Some(w) = app.get_webview_window(&label_for(i)) {
                 let _ = place(&w, m);
+                rehearse(app, w.label());
             }
         }
         return false;

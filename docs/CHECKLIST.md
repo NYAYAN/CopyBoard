@@ -137,7 +137,7 @@ pencere sorgusu), `gözle` (kullanıcı), `cv2` (kare analizi).
 34. İki proje (Rust ve JavaScript) karıştırılmasın → bütün iş `tauri-migration`'da; `main`'e, `v*` etiketlerine ve GitHub'ın "Latest"ine (JavaScript 2.13.1) dokunulmadı
 35. GitHub'daki Mac ve Windows sınaması kalıcı olsun, her yayından önce koşsun → D15. Kurulurken görülen küçük kusur: A32
 36. Kaydırmalı yakalama ve kopyalama da her yayından önce sınansın → D16. Sınarken uygulamada bulunanlar: C7 (sayfa kaybolabiliyor), C8 (üstteki yanlış şerit), C9 (Dock etiketi)
-37. İki bilgisayarda ilk ekran görüntüsünde ekran beyaz oluyor, kapatıp yeniden alınca düzeliyor → A33. 3.3.1'de; C7 düzelince yayımlansın (kullanıcı, 2026-12-28)
+37. İki bilgisayarda ilk ekran görüntüsünde ekran beyaz oluyor, kapatıp yeniden alınca düzeliyor; C7 düzelince yayımlansın (kullanıcı, 2026-12-28) → A33, 3.3.1 ile yayımlandı (satır 40). O iki bilgisayarda düzeldiğinin görülmesi bekleniyor
 38. Sayfa kaybı ve üstteki yanlış şerit düzeltilsin, üç sistemde sınansın; bu iş için yayın yapılmasın (kullanıcı, 2026-12-28) → C7, C8. Sınarken çıkan üçüncü kusur da düzeltildi: C10. Bulunup açık bırakılan: C11
-39. Video çekerken seçilen alanın çerçevesi çok kalın → A34. 3.3.1'de
-40. Yapılanların hepsi 3.3.1'e girsin, süren işler de beklensin (kullanıcı, 2026-12-28) → 3.3.1'in içindekiler: A33, A34, C7, C8, C10
+39. Video çekerken seçilen alanın çerçevesi çok kalın → A34, 3.3.1 ile yayımlandı (satır 40)
+40. Yapılanların hepsi 3.3.1'e girsin, süren işler de beklensin (kullanıcı, 2026-12-28) → yapıldı (2026-12-28): `tauri-v3.3.1` ön sürüm olarak yayında (içindekiler A33, A34, C7, C8, C10); 3.3.0 duruyor, yalnız ön sürüm işareti kalktı. Yayından önce, yayımlanan paketlerle GitHub'da sınandı (koşu 52356135474): kurulu 3.3.0 güncellemeyi önerdi, imzasını doğrulayıp kendini 3.3.1'e geçirdi; Windows 47/47, macOS 15 ve 26'da 79/79. Yayın dışarıdan denetlendi: sayfa ve dört dosya yerinde, güncelleme kanalı 3.3.1 veriyor, GitHub'ın "Latest"i hâlâ JavaScript 2.13.1

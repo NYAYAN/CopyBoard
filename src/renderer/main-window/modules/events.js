@@ -345,8 +345,24 @@ function setupPrintScreen() {
     if (!select.isConnected) return; // not Windows
     let current = select.value;
 
+    // The page never sees this key go down, so a box waiting for a shortcut borrows it from
+    // whoever has it. So does the question: with the key still held down Windows' own tool would
+    // open over it, and this window closes when it loses the focus.
+    const boxes = Object.values(elements.shortcutInputsByKey);
+    let asking = false;
+    let turn = Promise.resolve(); // moving between two boxes gives back and borrows at once
+    const borrow = (on) => { turn = turn.then(() => window.api.borrowPrintScreen(on)); };
+    const ask = async (question) => {
+        if (!boxes.includes(document.activeElement)) borrow(true);
+        asking = true;
+        const agreed = await confirmAction(question);
+        asking = false;
+        if (!agreed) borrow(false);
+        return agreed;
+    };
+
     const assign = async (action) => {
-        const agreed = current !== 'off' || action === 'off' || await confirmAction({
+        const agreed = current !== 'off' || action === 'off' || await ask({
             title: t("Print Screen tuşu CopyBoard'a geçsin mi?"),
             text: t("Bu tuşu şu an Windows kullanıyor: basınca Ekran Alıntısı aracı açılıyor. Onaylarsanız artık o değil CopyBoard çalışacak, ekran görüntüsünü onunla alacaksınız. Tuşu istediğiniz an buradan Windows'a geri verebilirsiniz."),
             confirmLabel: t("CopyBoard'a ver"),
@@ -358,20 +374,17 @@ function setupPrintScreen() {
     };
     select.addEventListener('change', () => assign(select.value));
 
-    // Pressing the key in a tool's shortcut box asks for the same thing. The page never sees it
-    // go down, so a box waiting for a key borrows this one from whoever has it.
+    // Pressing the key in a tool's shortcut box asks for the same thing.
     const tools = new Map([[elements.imageShortcutInput, 'draw'], [elements.fullShortcutInput, 'full']]);
-    let turn = Promise.resolve(); // moving between two boxes gives back and borrows at once
-    const borrow = (on) => { turn = turn.then(() => window.api.borrowPrintScreen(on)); };
-    for (const box of Object.values(elements.shortcutInputsByKey)) {
+    for (const box of boxes) {
         box.addEventListener('focus', () => borrow(true));
-        box.addEventListener('blur', () => borrow(false));
+        box.addEventListener('blur', () => { if (!asking) borrow(false); });
     }
     window.api.onPrintScreen(() => {
         const box = document.activeElement;
         if (tools.has(box)) assign(tools.get(box));
         // The other tools don't take it: their boxes refuse it like any key they can't use.
-        else box.dispatchEvent(new KeyboardEvent('keydown', { code: 'PrintScreen' }));
+        else if (boxes.includes(box)) box.dispatchEvent(new KeyboardEvent('keydown', { code: 'PrintScreen' }));
     });
 }
 

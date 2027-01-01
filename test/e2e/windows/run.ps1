@@ -48,6 +48,7 @@ public static class Native {
     [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, uint i, StringBuilder s, int n, uint f);
     [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr menu, uint i, out RECT r);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
     [DllImport("user32.dll")] static extern bool CloseClipboard();
@@ -74,6 +75,9 @@ public static class Native {
         }, IntPtr.Zero);
         return list;
     }
+
+    /// Öndeki pencerenin süreci.
+    public static int ForegroundProcess() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return (int)pid; }
 
     public static bool MenuOpen() { var h = FindWindow("#32768", null); return h != IntPtr.Zero && IsWindowVisible(h); }
 
@@ -127,7 +131,7 @@ public static class Native {
 }
 '@
 $ctrl = 0x11; $shift = 0x10; $alt = 0x12; $esc = 0x1B; $enter = 0x0D; $printScreen = 0x2C
-$keyV = 0x56; $key0 = 0x30; $key2 = 0x32; $key4 = 0x34; $key8 = 0x38; $key9 = 0x39
+$homeKey = 0x24; $keyV = 0x56; $key0 = 0x30; $key2 = 0x32; $key4 = 0x34; $key8 = 0x38; $key9 = 0x39
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 
 # ── Sonuçlar ─────────────────────────────────────────────────────────────────
@@ -418,50 +422,89 @@ function Test-FullScreen {
     }
 }
 
-# Print Screen Windows'un tuşu. Kullanıcı gibi veriliyor: ayarlarda aracın kısayol kutusuna
-# tıklayıp tuşa basıyor ve soruyu onaylıyor. O anda Windows'un aracı açılsaydı odağı alır, ana
-# pencereyi de soruyla birlikte kapatırdı.
-function Test-PrintScreen {
-    Open-Front
-    Set-Clipboard 'bos'
-    $gallery = Get-GalleryCount
-    [Native]::Press($printScreen)
-    Start-Sleep 2
-    Save-Screenshot 'print-screen-windowsta'
-    Say "Print Screen Windows'tayken panoda resim: $($null -ne (Get-ClipboardImage))"
-    Add-Check (-not (Get-Overlay) -and (Get-GalleryCount) -eq $gallery) 'Print Screen verilmeden CopyBoard onu almıyor'
-    [Native]::Press($esc) # açıldıysa Windows'un aracı kapansın
-
+# Print Screen Windows'un tuşu: basınca yarım saniyede kendi alıntı aracı açılıp öne geçiyor.
+# Tuş ona da gitseydi öndeki program CopyBoard olmazdı. Kutudayken bir ara gidiyordu: Windows
+# kancamızı kendi penceremiz öndeyken atlıyordu (docs/CHECKLIST.md A47).
+function Test-StaysOurs($what) {
+    Start-Sleep -Milliseconds 1500
+    $front = (Get-Process -Id ([Native]::ForegroundProcess()) -ErrorAction SilentlyContinue).ProcessName
+    Add-Check ($front -eq 'copyboard') "${what}: Windows araya girmiyor (önde: $front)"
+}
+function Open-ShortcutSettings {
     [Native]::Press($alt, $keyV)
     $null = Wait-Until 4 { Get-MainWindow }
     Start-Sleep 1
-    foreach ($id in 'settings-btn', 'shortcuts-toggle', 'image-shortcut-input') {
-        $e = Wait-Element 5 -Id $id
-        if ($e) { Invoke-Click $e }
+    $settings = Wait-Element 5 -Id settings-btn
+    if ($settings) { Invoke-Click $settings }
+    Start-Sleep -Milliseconds 600
+    # Açık bırakılan bölüm açık duruyor: başlığına bir daha basmak kapatırdı.
+    if (-not (Find-Element -Id image-shortcut-input)) {
+        $section = Wait-Element 5 -Id shortcuts-toggle
+        if ($section) { Invoke-Click $section }
         Start-Sleep -Milliseconds 600
     }
+}
+function Close-MainWindow {
+    [Native]::Press($esc); Start-Sleep -Milliseconds 500; [Native]::Press($esc)
+    $null = Wait-Until 3 { -not (Get-MainWindow) }
+}
+# Kullanıcı gibi: tuş ayarlarda aracın kısayol kutusuna basılıyor, soru onaylanıyor, sonunda
+# Windows'a geri bırakılıyor.
+function Test-PrintScreen {
+    Open-Front
+    $gallery = Get-GalleryCount
     [Native]::Press($printScreen)
+    $windowsTool = Wait-Until 6 { -not (Get-Front).active }
+    Start-Sleep 1
+    Save-Screenshot 'print-screen-windowsta'
+    Say "Print Screen Windows'tayken kendi aracı açıldı: $windowsTool"
+    Add-Check (-not (Get-Overlay) -and (Get-GalleryCount) -eq $gallery) 'Print Screen verilmeden CopyBoard onu almıyor'
+    [Native]::Press($esc)
+    $null = Wait-Until 5 { (Get-Front).active }
+
+    Open-ShortcutSettings
+    $box = Wait-Element 5 -Id image-shortcut-input
+    if ($box) { Invoke-Click $box }
+    Start-Sleep -Milliseconds 600
+    [Native]::Press($printScreen)
+    Test-StaysOurs 'Print Screen kısayol kutusunda'
     $give = Wait-Element 5 -Id confirm-ok
-    Start-Sleep -Milliseconds 400
     Save-Screenshot 'print-screen-sorusu'
-    Add-Check ($null -ne $give) 'Print Screen kısayol kutusunda: önce soruyor, Windows araya girmiyor'
-    if (-not $give) { Show-Windows 'soru yok'; [Native]::Press($esc); [Native]::Press($esc); return }
+    Add-Check ($null -ne $give) 'Print Screen kısayol kutusunda: önce soruyor'
+    if (-not $give) { Show-Windows 'soru yok'; Close-MainWindow; return }
     Invoke-Click $give
     Start-Sleep 1
     Save-Screenshot 'print-screen-verildi'
-    [Native]::Press($esc); Start-Sleep -Milliseconds 500; [Native]::Press($esc)
-    $null = Wait-Until 3 { -not (Get-MainWindow) }
+    Close-MainWindow
 
     # Enter'lar ancak seçim ekranı klavyeyi aldıysa işliyor.
     Test-WholeScreen 'Print Screen, Enter, Enter' {
         [Native]::Press($printScreen)
         $open = Wait-Until 8 { Get-Overlay }
         Add-Check $open 'Print Screen seçim ekranını açtı'
-        Start-Sleep 1
-        # Windows Server bu tuşla ekranı kendisi panoya koyuyor: tuş ona da gitseydi burada resim olurdu.
-        Add-Check ((Get-ClipboardText) -eq 'bos') 'Print Screen Windows''a gitmedi'
+        Test-StaysOurs 'Print Screen'
         if ($open) { Confirm-WholeScreen }
     }
+
+    Open-Front
+    Open-ShortcutSettings
+    $choice = Wait-Element 5 -Id print-screen-select
+    # Listeyi tıklayarak aç, ilk seçenek ("Windows'a bırak"), seç. SetFocus olmuyor: pencere
+    # odağı bir an kaybedip kapanıyor.
+    if ($choice) { Invoke-Click $choice }
+    Start-Sleep -Milliseconds 600
+    foreach ($key in $homeKey, $enter) { [Native]::Press($key); Start-Sleep -Milliseconds 400 }
+    Save-Screenshot 'print-screen-geri'
+    Close-MainWindow
+    Open-Front
+    $gallery = Get-GalleryCount
+    [Native]::Press($printScreen)
+    $back = Wait-Until 6 { -not (Get-Front).active }
+    Start-Sleep 1
+    $ours = [bool](Get-Overlay)
+    Add-Check (-not $ours -and (Get-GalleryCount) -eq $gallery -and $back -eq $windowsTool) "Print Screen Windows'a geri verildi (öne bir pencere geldi: $back, CopyBoard'unki: $ours)"
+    [Native]::Press($esc)
+    $null = Wait-Until 5 { (Get-Front).active }
 }
 
 # Ekrandaki yazı panoya metin olarak gelmeli: dil dosyaları pakette ve okunuyor.

@@ -12,6 +12,10 @@
 //! okunmadan bırakılıyor. Kanca yalnız tuş bir araca verilmişken ya da ayarlardaki bir
 //! kısayol kutusu tuş beklerken takılı.
 //!
+//! Windows, klavyeyi ham girdiye (raw input) kaydetmiş bir programın kancasını kendi penceresi
+//! öndeyken ATLIYOR; tuş hiçbir kancaya uğramadan Windows'a gidiyor. Pencere kütüphanesi bunu
+//! kendiliğinden yapıyor, `lib.rs` açılışta kapatıyor.
+//!
 //! Sınırı: yönetici olarak çalışan bir pencere öndeyken Windows kancayı çağırmıyor, tuş o
 //! sırada yine Windows'un.
 

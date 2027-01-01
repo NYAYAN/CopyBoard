@@ -257,6 +257,10 @@ pub fn run() {
             tray::init(&handle)?;
             #[cfg(target_os = "windows")]
             {
+                // Pencere kütüphanesi klavyeyi ham girdiye kaydediyor; bunu kullanan yok.
+                // Windows böyle bir programın klavye kancasını, kendi penceresi öndeyken
+                // atlıyor: ayarlardaki kutuda basılan Print Screen Windows'a gidiyordu.
+                handle.set_device_event_filter(tauri::DeviceEventFilter::Always);
                 platform::windows::foreground::watch();
                 if handle.state::<AppState>().settings().show_taskbar_icon() {
                     platform::windows::taskbar::set_visible(&handle, true);

@@ -673,6 +673,8 @@ kbd+kbd {
 .view-settings {
     overflow-y: auto;
     padding: var(--sp-4) var(--sp-5) var(--sp-6);
+    /* Reaching a control with the keyboard brings the explanation under it along. */
+    scroll-padding-block: var(--sp-4) 64px;
     gap: var(--sp-3);
 }
 

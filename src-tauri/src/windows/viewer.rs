@@ -53,6 +53,9 @@ pub fn ensure(app: &tauri::AppHandle, image_w: f64, image_h: f64) -> Result<taur
     let (x, y, w, h) = bounds_for(image_w.max(1.0), image_h.max(1.0), &m);
 
     if let Some(existing) = tauri::Manager::get_webview_window(app, LABEL) {
+        // `show` simge durumundaki pencereyi geri getirmiyor: galeriden açılan resim
+        // görev çubuğunda kalan pencereye gidiyor, ekranda hiçbir şey olmuyordu.
+        let _ = existing.unminimize();
         let _ = existing.show();
         let _ = geom::place(&existing, x, y, w, h);
         let _ = existing.set_focus();

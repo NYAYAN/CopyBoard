@@ -176,9 +176,16 @@ fn replace(items: Vec<(u32, Global)>) -> Result<(), String> {
     Ok(())
 }
 
-/// Metni okur. `Ok(None)` → panoda metin yok.
+/// Metni okur. `Ok(None)` → panoda metin yok ya da parola yöneticisi onu "geçmişe alma"
+/// diye işaretlemiş.
 pub fn read_text() -> Result<Option<String>, Busy> {
     let _open = Open::new(READ_PATIENCE).map_err(|_| Busy)?;
+    // İzleyici işarete zaten bakıyor ama panoyu AÇMADAN: o bakış, yöneticinin metni koyup
+    // işaretini henüz koymadığı ana denk gelebiliyor ve parola geçmişe düşüyordu. Pano
+    // bize açıldıysa yazan bitirmiş demektir; kesin cevap burada.
+    if super::clipboard_formats::is_concealed() {
+        return Ok(None);
+    }
     Ok(unsafe {
         if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
             return Ok(None);
@@ -301,6 +308,7 @@ fn dib_v5(image: &image::RgbaImage) -> Result<Global, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::clipboard_formats::{is_concealed, CONCEALED_FORMATS};
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -429,6 +437,59 @@ mod tests {
             }
             write_png(&png_of(&sample(4, 3))).unwrap();
             assert_eq!(read_text(), Ok(None), "resim kopyalanınca eski metin kalmamalı");
+        });
+    }
+
+    /// "parola", UTF-16 ve sonunda sıfır: bir parola yöneticisinin koyduğu gibi.
+    const PASSWORD: &[u8] = b"p\0a\0r\0o\0l\0a\0\0\0";
+
+    fn block(bytes: &[u8]) -> Global {
+        Global::new(bytes.len(), |buf| buf.copy_from_slice(bytes)).unwrap()
+    }
+
+    #[test]
+    fn gizli_isaretli_metin_okunmaz() {
+        on_private_clipboard("gizli_isaretli_metin_okunmaz", || {
+            for name in CONCEALED_FORMATS {
+                let marker = unsafe { RegisterClipboardFormatW(name) };
+                replace(vec![(CF_UNICODETEXT, block(PASSWORD)), (marker, block(&[0; 4]))]).unwrap();
+                assert_eq!(read_text(), Ok(None));
+                write_text("sıradan").unwrap();
+                assert_eq!(read_text(), Ok(Some("sıradan".into())), "işaret sonraki kopyaya taşındı");
+            }
+        });
+    }
+
+    /// Parolanın geçmişe düştüğü an: metin konmuş, işaret henüz konmamışken izleyicinin
+    /// panoyu açmadan attığı bakış "gizli değil" diyor.
+    #[test]
+    fn isaret_metinden_sonra_gelse_de_okunmaz() {
+        on_private_clipboard("isaret_metinden_sonra_gelse_de_okunmaz", || {
+            let (text_put, wait_text) = std::sync::mpsc::channel();
+            let (looked, wait_look) = std::sync::mpsc::channel();
+            let manager = std::thread::spawn(move || {
+                let put = |format: u32, block: Global| {
+                    unsafe { SetClipboardData(format, Some(HANDLE(block.0 .0))) }.unwrap();
+                    std::mem::forget(block);
+                };
+                let _open = Open::new(WRITE_PATIENCE).unwrap();
+                unsafe { EmptyClipboard() }.unwrap();
+                put(CF_UNICODETEXT, block(PASSWORD));
+                text_put.send(()).unwrap();
+                wait_look.recv().unwrap();
+                put(unsafe { RegisterClipboardFormatW(CONCEALED_FORMATS[1]) }, block(&[0; 4]));
+            });
+            wait_text.recv().unwrap();
+            assert!(!is_concealed(), "işaret henüz yokken var görünüyor; test o anı kuramadı");
+            looked.send(()).unwrap();
+            let read = loop {
+                match read_text() {
+                    Err(Busy) => continue,
+                    read => break read,
+                }
+            };
+            manager.join().unwrap();
+            assert_eq!(read, Ok(None), "parola okundu");
         });
     }
 

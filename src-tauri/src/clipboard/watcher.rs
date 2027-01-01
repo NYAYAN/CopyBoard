@@ -11,7 +11,8 @@
 //!
 //! Parola yöneticilerinin sentinel tipleri, metin OKUNMADAN ÖNCE kontrol ediliyor
 //! (bkz. [`crate::platform::clipboard_is_concealed`]). Bu davranışı kaybetmek gerçek
-//! bir güvenlik gerilemesidir.
+//! bir güvenlik gerilemesidir. Windows'ta okuma da pano AÇIKKEN bir kez daha bakıyor:
+//! açmadan sorulan ilk bakış, metin ile işaretin arasına düşebiliyor.
 //!
 //! ## Ana thread
 //!

@@ -11,7 +11,7 @@ use windows::Win32::System::DataExchange::{
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
 };
 
-const CONCEALED_FORMATS: [windows::core::PCWSTR; 3] = [
+pub(super) const CONCEALED_FORMATS: [windows::core::PCWSTR; 3] = [
     w!("Clipboard Viewer Ignore"),
     w!("ExcludeClipboardContentFromMonitorProcessing"),
     w!("CanIncludeInClipboardHistory"),
@@ -21,6 +21,9 @@ pub fn change_count() -> i64 {
     unsafe { GetClipboardSequenceNumber() as i64 }
 }
 
+/// Parola yöneticisi bu içeriği "geçmişe alma" diye işaretlemiş mi? Pano açılmadan
+/// sorulduğunda `false` kesin değil: yazan işaretini henüz koymamış olabilir
+/// (bkz. `clipboard::read_text`).
 pub fn is_concealed() -> bool {
     CONCEALED_FORMATS.iter().any(|name| unsafe {
         let id = RegisterClipboardFormatW(*name);

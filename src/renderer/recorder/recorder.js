@@ -15,6 +15,7 @@ const qualityLabel = document.getElementById('quality-label');
 const btnMic = document.getElementById('btn-mic');
 const btnSystemAudio = document.getElementById('btn-system-audio');
 const micDropped = document.getElementById('mic-dropped');
+window.CopyBoardCaptureUI.watchBox(selectionBox, toolbar); // frame and size label, see capture.css
 
 const state = {
     isSelecting: false, isMoving: false, isResizing: false,
@@ -154,9 +155,13 @@ window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, ca
 
 const dimensionsLabel = document.getElementById('dimensions-label');
 
+// In the pixels of the video, like the other capture overlays: at 150 % a box 500 wide on
+// the page is 750 in the file.
 function updateDimensions(w, h) {
     if (dimensionsLabel) {
-        dimensionsLabel.textContent = `${Math.round(w)} x ${Math.round(h)}`;
+        const sx = state.scaleX != null ? state.scaleX : state.dpr;
+        const sy = state.scaleY != null ? state.scaleY : state.dpr;
+        dimensionsLabel.textContent = `${Math.round(w * sx)} × ${Math.round(h * sy)}`;
     }
 }
 
@@ -475,6 +480,7 @@ function stopRecording() {
     // uzun bir kayıtta uzayabiliyor ve boş ekran "takıldı" gibi görünüyordu.
     if (instruction) {
         instruction.textContent = t('Video hazırlanıyor…');
+        instruction.classList.add('busy');
         instruction.classList.remove('hidden');
         instruction.style.display = '';
     }

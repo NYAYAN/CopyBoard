@@ -55,13 +55,14 @@ export function renderGallery(list) {
 
     const grid = elements.galleryGrid;
     grid.innerHTML = '';
+    grid.classList.toggle('vacant', !shots.length);
     if (elements.galleryCount) {
         elements.galleryCount.textContent = t('{count} görüntü', { count: shots.length });
     }
 
     if (!shots.length) {
         const empty = document.createElement('div');
-        empty.className = 'empty gallery-empty';
+        empty.className = 'empty';
         empty.innerHTML = GALLERY_ICONS.empty;
         const h = document.createElement('div');
         h.className = 'empty-title';

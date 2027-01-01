@@ -48,26 +48,34 @@ const textInputContainer = document.getElementById('text-input-container');
 const textInput = document.getElementById('text-input');
 const textDragHandle = document.getElementById('text-drag-handle');
 
+// Shared with the other overlays; the values are in ../shared/tokens.css.
+const { token, watchBox, pixelate, dropdown } = window.CopyBoardCaptureUI;
+const DIM = token('--capture-dim');
+const DIM_IDLE = token('--capture-dim-idle');
+watchBox(selectionBox, toolbar); // the frame, the handles and the size label are drawn by CSS
 
 const state = {
     isSelecting: false, isDrawing: false, isMoving: false, isResizing: false, isDraggingText: false,
     activeHandle: null, resizeStartRect: null, selectionRect: null, activeTool: null,
     startX: 0, startY: 0, dragOffX: 0, dragOffY: 0, savedImageData: null,
-    history: [],
+    history: [], undone: [], // snapshots: before each stroke, after each one taken back
     dpr: window.devicePixelRatio || 1,
     scaleX: null,
     scaleY: null,
-    selectedColor: '#ff3b30' // matches the first swatch in the palette
+    selectedColor: '#ff3b30', // matches the first swatch in the palette
+    size: 'med'
 };
+
+// The four widths to choose from: of a line, and of the letters the text tool writes. CSS px.
+const SIZES = { thin: [2, 14], med: [3, 20], thick: [6, 30], max: [10, 44] };
 
 // A capture targets a single monitor: when a selection starts on one monitor, the others
 // clear theirs (reset to full dim) so only the latest selection exists — see the
 // claimCaptureMonitor() call below and the onCaptureReset handler.
 
-// Blur perf: throttle the recompute and reuse the scratch canvas
+// Blur perf: throttle the recompute
 let lastBlurTime = 0;
 let lastBlurX = 0, lastBlurY = 0; // last pointer pos so mouseup can commit the release rect
-let blurTempCanvas = null;
 
 // The decoded capture is kept for the lifetime of the overlay so the screen layer can be
 // repainted at any time. Assigning canvas.width/height WIPES a canvas, and this window is
@@ -88,14 +96,17 @@ function paintScreen() {
     return true;
 }
 
-// Dim + selection hole for the current selection (full dim when there is none).
+// Dim + selection hole for the current selection (a lighter dim over everything when there
+// is none: that the overlay is up has to show, and so does what there is to select).
 // Colour-pick mode never dims: the whole point is judging the real colour on screen,
 // and a 50% black wash would show the user something other than what they're copying.
 function repaintOverlay() {
     if (state.colorMode) { clearOverlay(); return; }
     const r = state.selectionRect;
-    if (r) drawOverlay(r.x, r.y, r.w, r.h);
-    else drawOverlay(0, 0, window.innerWidth, window.innerHeight);
+    if (r) { drawOverlay(r.x, r.y, r.w, r.h); return; }
+    clearOverlay();
+    overlayCtx.fillStyle = DIM_IDLE;
+    overlayCtx.fillRect(0, 0, overlayCanvas.width, overlayCanvas.height);
 }
 
 // Hex of the captured pixel under a logical (CSS) point, read straight from the
@@ -111,22 +122,29 @@ function sampleHexAt(cx, cy) {
     }
 }
 
+const snapshot = () => drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+
 function saveState() {
-    state.history.push(drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height));
+    state.history.push(snapshot());
+    state.undone = []; // a new stroke: there is no way forward from it
     // Each entry is a full-canvas RGBA snapshot (~8MB at 1080p, ~33MB at 4K, ~132MB at
     // 8K), so cap the history by BYTES rather than a fixed count: up to 10 steps but at
     // most ~256MB total, never fewer than 3 steps.
     const bytesPerEntry = drawCanvas.width * drawCanvas.height * 4;
     const maxEntries = Math.max(3, Math.min(10, Math.floor(268435456 / bytesPerEntry)));
     while (state.history.length > maxEntries) state.history.shift();
+    syncTools();
 }
 
-function undo() {
-    if (state.history.length > 0) {
-        const last = state.history.pop();
-        drawCtx.putImageData(last, 0, 0);
-    }
+// A step back, or forward again. Together the two lists hold no more than saveState allows.
+function step(from, to) {
+    if (!from.length || state.isDrawing) return;
+    to.push(snapshot());
+    drawCtx.putImageData(from.pop(), 0, 0);
+    syncTools();
 }
+const undo = () => step(state.history, state.undone);
+const redo = () => step(state.undone, state.history);
 
 function resizeCanvas() {
     const w = window.innerWidth;
@@ -165,40 +183,34 @@ function resizeCanvas() {
 }
 
 function initDrawCtx() {
+    drawCtx.lineCap = 'round';
+    drawCtx.lineJoin = 'round';
+    usePen();
+}
+
+// The chosen ink and width on the drawing layer.
+function usePen() {
     const sx = state.scaleX != null ? state.scaleX : state.dpr;
     const sy = state.scaleY != null ? state.scaleY : state.dpr;
     const scale = (sx + sy) / 2;
+    const [line, letter] = SIZES[state.size];
 
-    drawCtx.lineCap = 'round';
-    drawCtx.lineJoin = 'round';
-    drawCtx.strokeStyle = drawCtx.fillStyle = state.selectedColor || '#ff3b30';
-    drawCtx.lineWidth = 3 * scale;
-    drawCtx.font = (20 * scale) + "px Arial";
+    drawCtx.strokeStyle = drawCtx.fillStyle = state.selectedColor;
+    drawCtx.lineWidth = line * scale;
+    drawCtx.font = (letter * scale) + "px Arial";
 }
 
 // Draw the dimming overlay with a clear "hole" for the selection area
 function drawOverlay(selX, selY, selW, selH) {
     const sx = state.scaleX != null ? state.scaleX : state.dpr;
     const sy = state.scaleY != null ? state.scaleY : state.dpr;
-    overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    overlayCtx.save();
-    // Fill entire canvas with semi-transparent black
-    overlayCtx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    clearOverlay();
+    overlayCtx.fillStyle = DIM;
     overlayCtx.fillRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    // Cut out the selection area using destination-out composite
-    overlayCtx.globalCompositeOperation = 'destination-out';
-    overlayCtx.fillStyle = 'rgba(0,0,0,1)';
-    overlayCtx.fillRect(selX * sx, selY * sy, selW * sx, selH * sy);
-    overlayCtx.restore();
-    // Draw border around selection using FIXED white color
-    // This decouples the selection UI from the drawing tool color
-    overlayCtx.save();
-    overlayCtx.strokeStyle = '#ffffff';
-    overlayCtx.globalAlpha = 0.9;
-    overlayCtx.lineWidth = Math.max(1, 2 * sx);
-    overlayCtx.strokeRect(selX * sx, selY * sy, selW * sx, selH * sy);
-    overlayCtx.globalAlpha = 1.0;
-    overlayCtx.restore();
+    // Whole pixels, like the box CSS puts the frame around: a hole that ends half way
+    // through one leaves a grey hairline inside the frame.
+    const x = Math.round(selX * sx), y = Math.round(selY * sy);
+    overlayCtx.clearRect(x, y, Math.round((selX + selW) * sx) - x, Math.round((selY + selH) * sy) - y);
 }
 
 function clearOverlay() {
@@ -212,7 +224,9 @@ resizeCanvas();
 CanvasGuard.redrawable(overlayCanvas, repaintOverlay);
 CanvasGuard.redrawable(drawCanvas, () => {
     initDrawCtx();
-    undo(); // the last snapshot predates the last stroke; that one is gone
+    const last = state.history.pop(); // predates the last stroke; that one is gone
+    if (last) drawCtx.putImageData(last, 0, 0);
+    syncTools();
 });
 
 // --- Preload Verification ---
@@ -262,7 +276,6 @@ window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, ca
     // click anywhere to copy that pixel's hex.
     state.colorMode = (mode === 'color');
     document.body.classList.toggle('color-mode', state.colorMode);
-    if (loupeHint) loupeHint.textContent = state.colorMode ? t('Tıkla: rengi kopyala') : 'C: rengi kopyala';
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
@@ -327,6 +340,7 @@ function resetUI() {
     drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
     selectionBox.style.display = toolbar.style.display = textInputContainer.style.display = 'none';
     selectionBox.classList.add('hidden');
+    startTools();
     // Show full-screen dim when no selection is active
     repaintOverlay(); // full dim, or nothing at all in colour-pick mode
     document.body.classList.remove('drawing', 'selecting');
@@ -341,7 +355,7 @@ function updateDimensions(w, h) {
         // Show physical pixel dimensions (what the final image will actually be)
         const sx = state.scaleX != null ? state.scaleX : state.dpr;
         const sy = state.scaleY != null ? state.scaleY : state.dpr;
-        dimensionsLabel.textContent = `${Math.round(w * sx)} x ${Math.round(h * sy)}`;
+        dimensionsLabel.textContent = `${Math.round(w * sx)} × ${Math.round(h * sy)}`;
     }
 }
 
@@ -401,26 +415,18 @@ window.addEventListener('mousedown', (e) => {
                 // oraya fırlıyordu. Yeni bir kutu için önce Tamam/Enter ile onayla
                 // (ya da İptal/Escape ile kapat), sonra tıkla.
                 if (textInputContainer.style.display === 'flex') return;
-                textInputContainer.style.left = e.clientX + 'px'; textInputContainer.style.top = (e.clientY - 20) + 'px';
+                textInputContainer.style.left = e.clientX + 'px'; textInputContainer.style.top = (e.clientY - SIZES[state.size][1]) + 'px';
                 textInputContainer.style.display = 'flex'; textInputContainer.classList.remove('hidden');
-                textInput.style.width = '200px'; textInput.style.height = 'auto'; // Reset size
-                // Canlı yazı, çizilecek metinle AYNI renkte olsun. CSS'te sabit
-                // beyaz duruyordu; kırmızı seçiliyken bile kutuda beyaz görünüp
-                // Enter'a basınca kırmızı çiziliyordu (kullanıcı bildirdi).
-                textInput.style.color = state.selectedColor;
+                styleTextBox();
                 setTimeout(() => { textInput.focus(); adjustTextArea(); }, 0);
                 return;
             }
 
-            saveState();
-            state.isDrawing = true; state.startX = e.clientX; state.startY = e.clientY;
+            state.isDrawing = true; state.hasMoved = false; state.startX = e.clientX; state.startY = e.clientY;
             lastBlurX = state.startX; lastBlurY = state.startY; // reset so a click (no drag) never commits a stale blur rect
             const sx = state.scaleX != null ? state.scaleX : state.dpr;
             const sy = state.scaleY != null ? state.scaleY : state.dpr;
             
-            // Set drawing color immediately from state
-            drawCtx.strokeStyle = drawCtx.fillStyle = state.selectedColor;
-
             if (state.activeTool === 'pen') { drawCtx.beginPath(); drawCtx.moveTo(state.startX * sx, state.startY * sy); }
             else state.savedImageData = drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
             return;
@@ -446,9 +452,22 @@ window.addEventListener('mousedown', (e) => {
     }
 });
 
+// Canlı yazı, çizilecek metinle AYNI renkte ve boyda olsun. CSS'te sabit beyaz duruyordu;
+// kırmızı seçiliyken bile kutuda beyaz görünüp Enter'a basınca kırmızı çiziliyordu
+// (kullanıcı bildirdi). Kutu açıkken renk ya da boy değişirse de buradan geçiyor.
+const lineOf = (letter) => Math.round(letter * 1.2);
+function styleTextBox() {
+    const letter = SIZES[state.size][1];
+    textInput.style.color = state.selectedColor;
+    textInput.style.fontSize = letter + 'px';
+    textInput.style.lineHeight = lineOf(letter) + 'px';
+    textInput.style.minWidth = Math.max(200, letter * 5) + 'px'; // the word in an empty box
+    adjustTextArea();
+}
+
 function adjustTextArea() {
-    textInput.style.width = '200px';
-    textInput.style.width = Math.max(200, Math.min(800, textInput.scrollWidth)) + 'px';
+    textInput.style.width = '0px';
+    textInput.style.width = Math.min(800, textInput.scrollWidth) + 'px';
     textInput.style.height = 'auto';
     textInput.style.height = textInput.scrollHeight + 'px';
 }
@@ -494,12 +513,10 @@ window.addEventListener('mousemove', (e) => {
         const sx = state.scaleX != null ? state.scaleX : state.dpr;
         const sy = state.scaleY != null ? state.scaleY : state.dpr;
         const scale = (sx + sy) / 2;
+        if (!state.hasMoved) saveState(); // not for a click, which draws nothing
+        state.hasMoved = true;
         drawCtx.save();
-
-        // Enforce drawing color from state inside the save/restore block
-        drawCtx.strokeStyle = drawCtx.fillStyle = state.selectedColor;
-        drawCtx.lineWidth = 3 * scale;
-        drawCtx.font = (20 * scale) + "px Arial";
+        usePen();
 
         const cp = new Path2D();
         cp.rect(state.selectionRect.x * sx, state.selectionRect.y * sy, state.selectionRect.w * sx, state.selectionRect.h * sy);
@@ -592,7 +609,7 @@ function showToolbar(r) {
 }
 
 function drawArrow(c, fx, fy, tx, ty, scale) {
-    const hl = 10 * scale, a = Math.atan2(ty - fy, tx - fx);
+    const hl = Math.max(10 * scale, c.lineWidth * 3.3), a = Math.atan2(ty - fy, tx - fx);
     c.beginPath(); c.moveTo(fx, fy); c.lineTo(tx, ty);
     c.lineTo(tx - hl * Math.cos(a - Math.PI / 6), ty - hl * Math.sin(a - Math.PI / 6));
     c.moveTo(tx, ty); c.lineTo(tx - hl * Math.cos(a + Math.PI / 6), ty - hl * Math.sin(a + Math.PI / 6));
@@ -609,27 +626,7 @@ function applyBlur(x, y, w, h) {
     const scale = (sx + sy) / 2;
     const pixelSize = Math.max(2, Math.floor(10 * scale));
 
-    // Pixelate via downscale→upscale: drawing the region into a canvas 1/pixelSize the
-    // size averages each block (GPU box filter), and drawing it back up with smoothing
-    // off re-expands the blocks. Same visual as the old per-pixel averaging loop, but
-    // it's two drawImage calls instead of a JS loop over every pixel (no readback).
-    const dw = Math.max(1, Math.round(cw / pixelSize));
-    const dh = Math.max(1, Math.round(ch / pixelSize));
-    if (!blurTempCanvas) blurTempCanvas = document.createElement('canvas');
-    const tempCanvas = blurTempCanvas;
-    tempCanvas.width = dw;
-    tempCanvas.height = dh;
-    const tempCtx = tempCanvas.getContext('2d');
-    tempCtx.imageSmoothingEnabled = true; // downscale = average within each block
-
-    tempCtx.drawImage(canvas, x * sx, y * sy, cw, ch, 0, 0, dw, dh);
-    tempCtx.drawImage(drawCanvas, x * sx, y * sy, cw, ch, 0, 0, dw, dh);
-
-    drawCtx.save();
-    drawCtx.setTransform(1, 0, 0, 1, 0, 0);
-    drawCtx.imageSmoothingEnabled = false; // upscale = hard-edged blocks
-    drawCtx.drawImage(tempCanvas, 0, 0, dw, dh, x * sx, y * sy, cw, ch);
-    drawCtx.restore();
+    pixelate(drawCtx, [canvas, drawCanvas], [x * sx, y * sy, cw, ch], pixelSize);
 }
 
 document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => {
@@ -640,6 +637,7 @@ document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', 
     document.body.classList.toggle('drawing', !isActive);
     document.querySelectorAll('.tool-btn').forEach(btn => btn.classList.remove('active'));
     if (!isActive) b.classList.add('active');
+    syncTools();
 }));
 
 // The screen layer is always opaque (it's a screenshot), so an all-transparent crop means
@@ -696,7 +694,8 @@ const buttons = {
         }
     },
     'btn-save': () => { const d = safeGetImage(); if (d) window.api.sendSaveImage(d); },
-    'btn-undo': () => undo()
+    'btn-undo': undo,
+    'btn-redo': redo
 };
 
 Object.entries(buttons).forEach(([id, action]) => {
@@ -741,12 +740,14 @@ function commitText() {
         const sy = state.scaleY != null ? state.scaleY : state.dpr;
         const scale = (sx + sy) / 2;
         drawCtx.save();
-        drawCtx.fillStyle = state.selectedColor;
-        drawCtx.font = (20 * scale) + "px Arial";
+        usePen();
         const cp = new Path2D(); cp.rect(state.selectionRect.x * sx, state.selectionRect.y * sy, state.selectionRect.w * sx, state.selectionRect.h * sy);
         drawCtx.clip(cp);
-        const ir = textInput.getBoundingClientRect(); let x = ir.left + 10, y = ir.top + 22;
-        v.split('\n').forEach(l => { drawCtx.fillText(l, x * sx, y * sy); y += 24; });
+        // The box's padding, then the first baseline where CSS puts it in a line this high.
+        const line = lineOf(SIZES[state.size][1]), m = drawCtx.measureText('x');
+        const ir = textInput.getBoundingClientRect(), x = ir.left + 10;
+        let y = ir.top + 3 + (line + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / scale) / 2;
+        v.split('\n').forEach(l => { drawCtx.fillText(l, x * sx, y * sy); y += line; });
         drawCtx.restore();
     }
     hideTextBox();
@@ -807,7 +808,8 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') window.api.closeSnipper();
     // Cmd on macOS, Ctrl elsewhere — accept either so Cmd+C/Cmd+Z work natively on Mac.
     const cmdOrCtrl = e.ctrlKey || e.metaKey;
-    if (cmdOrCtrl && e.key.toLowerCase() === 'z') undo();
+    if (cmdOrCtrl && e.key.toLowerCase() === 'z') (e.shiftKey ? redo : undo)();
+    if (cmdOrCtrl && e.key.toLowerCase() === 'y') redo();
     if (cmdOrCtrl && e.key.toLowerCase() === 'c') {
         e.preventDefault(); // Prevent default copy which might fail if nothing focusable
         buttons['btn-copy']();
@@ -818,9 +820,7 @@ document.addEventListener('keydown', (e) => {
     if (!cmdOrCtrl && !e.altKey && e.key.toLowerCase() === 'c' && loupe.style.display === 'block' && loupeHex) {
         e.preventDefault();
         window.api.copyItem(loupeHex);
-        loupeFlashText = '✓ Kopyalandı ' + loupeHex;
-        loupeFlashUntil = Date.now() + 900;
-        loupeLabel.textContent = loupeFlashText;
+        flashCopied();
     }
     // Enter confirms: copy the current selection to the clipboard (same as the ✓/copy button).
     if (e.key === 'Enter' && state.selectionRect) {
@@ -833,78 +833,92 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-// The colour chip on the toggle button mirrors the pen, so the current colour is legible
-// with the palette closed — which is how it sits most of the time.
-const currentColorChip = document.getElementById('current-color');
-function showCurrentColor(hex) {
-    if (currentColorChip) currentColorChip.style.background = hex;
+// ── Ink and width ──────────────────────────────────────────────────────────
+// Both are kept for the next capture, which is a new page each time.
+const colorDots = [...document.querySelectorAll('.color-dot')];
+const sizeItems = [...document.querySelectorAll('.size')];
+const sizeGroup = document.getElementById('size-group');
+const sizeBtn = document.getElementById('size-btn');
+const sizeNow = document.getElementById('size-now');
+const currentColor = document.getElementById('current-color');
+const undoBtn = document.getElementById('btn-undo');
+const redoBtn = document.getElementById('btn-redo');
+const closeColors = dropdown(document.getElementById('color-toggle'), document.getElementById('color-group'));
+const closeSizes = dropdown(sizeBtn, document.getElementById('size-panel'));
+const STORE = 'captureTools';
+
+// What the bar says about the tools: the ink and the width in use, readable without opening
+// anything, and whether there is a step to take back.
+function syncTools() {
+    const writing = state.activeTool === 'text';
+    currentColor.style.background = state.selectedColor;
+    colorDots.forEach(d => d.classList.toggle('active', d.dataset.color === state.selectedColor));
+    sizeNow.className = 'stroke ' + state.size;
+    sizeItems.forEach(b => b.classList.toggle('active', b.dataset.size === state.size));
+    sizeGroup.classList.toggle('sizes-writing', writing);
+    sizeBtn.dataset.tip = sizeBtn.ariaLabel = writing ? t('Büyüklük') : t('Kalınlık');
+    undoBtn.disabled = !state.history.length;
+    redoBtn.disabled = !state.undone.length;
 }
 
-document.querySelectorAll('.color-dot').forEach(d => {
-    const selectColor = () => {
-        document.querySelectorAll('.color-dot').forEach(dot => dot.classList.remove('active'));
-        d.classList.add('active');
-        drawCtx.strokeStyle = drawCtx.fillStyle = d.dataset.color;
-        state.selectedColor = d.dataset.color;
-        showCurrentColor(d.dataset.color);
-        // Metin kutusu açıkken renk değişirse canlı yazı da anında o renge dönsün.
-        textInput.style.color = d.dataset.color;
-        // Update selection border color immediately if selection exists
-        if (state.selectionRect) {
-            const r = state.selectionRect;
-            drawOverlay(r.x, r.y, r.w, r.h);
-        }
-    };
-    d.addEventListener('click', selectColor);
-    d.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectColor(); }
-    });
-});
-showCurrentColor(document.querySelector('.color-dot.active').dataset.color);
+function choose(patch) {
+    Object.assign(state, patch);
+    usePen();
+    if (textInputContainer.style.display === 'flex') styleTextBox();
+    syncTools();
+    try {
+        localStorage.setItem(STORE, JSON.stringify({ color: state.selectedColor, size: state.size }));
+    } catch (e) { /* a convenience */ }
+}
 
-// Color palette toggle
-const colorToggle = document.getElementById('color-toggle');
-const colorGroup = document.querySelector('.color-group');
-colorToggle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    colorGroup.classList.toggle('collapsed');
-    colorGroup.classList.toggle('expanded');
-    colorToggle.classList.toggle('active');
+// For a new selection: nothing drawn yet, and the ink and the width as they were left, which
+// may have been on another monitor.
+function startTools() {
+    closeColors();
+    closeSizes();
+    state.undone = [];
+    try {
+        const { color, size } = JSON.parse(localStorage.getItem(STORE));
+        if (colorDots.some(d => d.dataset.color === color)) state.selectedColor = color;
+        if (size in SIZES) state.size = size;
+    } catch (e) { /* nothing kept yet */ }
+    usePen();
+    syncTools();
+}
+
+colorDots.forEach(d => {
+    d.style.background = d.dataset.color;
+    d.addEventListener('click', () => { choose({ selectedColor: d.dataset.color }); closeColors(); });
 });
+sizeItems.forEach(b => b.addEventListener('click', () => { choose({ size: b.dataset.size }); closeSizes(); }));
+startTools();
 
 // ── Loupe (pixel magnifier) ────────────────────────────────────────────────
 // Zoomed view of the pixels around the cursor + physical coordinates + the color
 // under the crosshair. Shown while picking/adjusting the region (before a selection
 // exists, while dragging one out, and while resizing); hidden once the selection is
 // settled so it never covers the toolbar/annotation phase.
-const LOUPE_SIZE = 120;   // on-screen loupe box (px)
-const LOUPE_ZOOM = 4;     // magnification (logical px)
+const LOUPE_W = 136, LOUPE_H = 104; // the magnified area on screen (px), as in snipper.css
+const LOUPE_ZOOM = 8;               // one pixel of the screen becomes 8
 
-const loupe = document.createElement('div');
-loupe.style.cssText = 'position:fixed;width:' + LOUPE_SIZE + 'px;display:none;pointer-events:none;z-index:10000;'
-    + 'border:1px solid rgba(255,255,255,0.85);border-radius:10px;overflow:hidden;'
-    + 'box-shadow:0 4px 16px rgba(0,0,0,0.5);background:#111;';
-const loupeCanvas = document.createElement('canvas');
-loupeCanvas.width = LOUPE_SIZE;
-loupeCanvas.height = LOUPE_SIZE;
+const loupe = document.getElementById('loupe');
+const loupeCanvas = document.getElementById('loupe-canvas');
 const loupeCtx = loupeCanvas.getContext('2d', { willReadFrequently: true });
-const loupeLabel = document.createElement('div');
-loupeLabel.style.cssText = 'font:11px Consolas,monospace;color:#fff;background:rgba(0,0,0,0.78);'
-    + 'padding:3px 6px;text-align:center;letter-spacing:0.3px;white-space:nowrap;';
-const loupeHint = document.createElement('div');
-loupeHint.style.cssText = 'font:9px Consolas,monospace;color:rgba(255,255,255,0.55);'
-    + 'background:rgba(0,0,0,0.78);padding:0 6px 3px;text-align:center;white-space:nowrap;';
-loupeHint.textContent = 'C: rengi kopyala';
-loupe.appendChild(loupeCanvas);
-loupe.appendChild(loupeLabel);
-loupe.appendChild(loupeHint);
-document.body.appendChild(loupe);
+const loupeSwatch = document.getElementById('loupe-swatch');
+const loupeHexText = document.getElementById('loupe-hex');
+const loupePos = document.getElementById('loupe-pos');
+const LOUPE_LINE = token('--capture-line');
+const LOUPE_HALO = token('--capture-halo');
 
-// Color-picker state: the hex under the crosshair right now, and a short-lived
-// "copied" flash shown in the label after pressing C.
-let loupeHex = '';
-let loupeFlashText = '';
-let loupeFlashUntil = 0;
+let loupeHex = ''; // the colour under the crosshair right now
+let loupeFlash = null;
+
+// "Copied", in the hint's place, for a moment after pressing C.
+function flashCopied() {
+    clearTimeout(loupeFlash);
+    loupe.classList.add('copied');
+    loupeFlash = setTimeout(() => loupe.classList.remove('copied'), 900);
+}
 
 function hideLoupe() { loupe.style.display = 'none'; }
 
@@ -916,44 +930,54 @@ function updateLoupe(cx, cy) {
 
     const sx = state.scaleX != null ? state.scaleX : state.dpr;
     const sy = state.scaleY != null ? state.scaleY : state.dpr;
-    const srcLogical = LOUPE_SIZE / LOUPE_ZOOM; // logical px shown inside the loupe
+    const dpr = window.devicePixelRatio || 1;
+    const px = Math.round(cx * sx), py = Math.round(cy * sy);
 
+    // Drawn at the screen's own resolution, or a 150 % display blurs the pixels it is there
+    // to show. The pixel under the pointer is the cell in the middle.
+    const w = Math.round(LOUPE_W * dpr), h = Math.round(LOUPE_H * dpr);
+    if (loupeCanvas.width !== w || loupeCanvas.height !== h) {
+        loupeCanvas.width = w;
+        loupeCanvas.height = h;
+    }
+    const left = Math.round((w - LOUPE_ZOOM) / 2), top = Math.round((h - LOUPE_ZOOM) / 2);
+    const cols = Math.ceil(left / LOUPE_ZOOM), rows = Math.ceil(top / LOUPE_ZOOM);
     loupeCtx.imageSmoothingEnabled = false;
-    loupeCtx.fillStyle = '#111';
-    loupeCtx.fillRect(0, 0, LOUPE_SIZE, LOUPE_SIZE);
+    loupeCtx.clearRect(0, 0, w, h); // past the edge of the screen: the loupe's own surface
     loupeCtx.drawImage(
         canvas,
-        cx * sx - (srcLogical / 2) * sx, cy * sy - (srcLogical / 2) * sy,
-        srcLogical * sx, srcLogical * sy,
-        0, 0, LOUPE_SIZE, LOUPE_SIZE
+        px - cols, py - rows, cols * 2 + 1, rows * 2 + 1,
+        left - cols * LOUPE_ZOOM, top - rows * LOUPE_ZOOM,
+        (cols * 2 + 1) * LOUPE_ZOOM, (rows * 2 + 1) * LOUPE_ZOOM
     );
+
+    // The row and the column of that pixel, tinted, and the pixel itself in the two tones
+    // of the selection frame.
+    loupeCtx.globalAlpha = 0.28;
+    loupeCtx.fillStyle = LOUPE_LINE;
+    loupeCtx.fillRect(left, 0, LOUPE_ZOOM, h);
+    loupeCtx.fillRect(0, top, left, LOUPE_ZOOM);
+    loupeCtx.fillRect(left + LOUPE_ZOOM, top, w - left - LOUPE_ZOOM, LOUPE_ZOOM);
+    loupeCtx.globalAlpha = 1;
+    const line = Math.max(1, Math.round(dpr));
+    loupeCtx.lineWidth = line;
+    loupeCtx.strokeStyle = LOUPE_LINE;
+    loupeCtx.strokeRect(left - line / 2, top - line / 2, LOUPE_ZOOM + line, LOUPE_ZOOM + line);
+    loupeCtx.strokeStyle = LOUPE_HALO;
+    loupeCtx.strokeRect(left - line * 1.5, top - line * 1.5, LOUPE_ZOOM + line * 3, LOUPE_ZOOM + line * 3);
 
     // Colour under the crosshair, read from the screenshot layer — the same source the
     // click copies from, so the label can never disagree with what lands on the clipboard.
     loupeHex = sampleHexAt(cx, cy);
-    const hex = loupeHex ? ' ' + loupeHex : '';
-
-    // Center crosshair
-    loupeCtx.strokeStyle = 'rgba(255,80,80,0.9)';
-    loupeCtx.lineWidth = 1;
-    loupeCtx.beginPath();
-    loupeCtx.moveTo(LOUPE_SIZE / 2 + 0.5, 0); loupeCtx.lineTo(LOUPE_SIZE / 2 + 0.5, LOUPE_SIZE);
-    loupeCtx.moveTo(0, LOUPE_SIZE / 2 + 0.5); loupeCtx.lineTo(LOUPE_SIZE, LOUPE_SIZE / 2 + 0.5);
-    loupeCtx.stroke();
-
-    loupeLabel.textContent = Date.now() < loupeFlashUntil
-        ? loupeFlashText
-        : Math.round(cx * sx) + ', ' + Math.round(cy * sy) + hex;
+    loupeSwatch.style.background = loupeHex || 'transparent';
+    loupeHexText.textContent = loupeHex;
+    loupePos.textContent = px + ', ' + py;
 
     // Offset from the cursor; flip to the other side near screen edges.
-    const OFF = 22, boxH = LOUPE_SIZE + 24;
-    let lx = cx + OFF;
-    let ly = cy + OFF;
-    if (lx + LOUPE_SIZE + 8 > window.innerWidth) lx = cx - OFF - LOUPE_SIZE;
-    if (ly + boxH + 8 > window.innerHeight) ly = cy - OFF - boxH;
-    loupe.style.left = lx + 'px';
-    loupe.style.top = ly + 'px';
     loupe.style.display = 'block';
+    const OFF = 22, EDGE = 8, boxW = loupe.offsetWidth, boxH = loupe.offsetHeight;
+    loupe.style.left = (cx + OFF + boxW + EDGE > window.innerWidth ? cx - OFF - boxW : cx + OFF) + 'px';
+    loupe.style.top = (cy + OFF + boxH + EDGE > window.innerHeight ? cy - OFF - boxH : cy + OFF) + 'px';
 }
 
 window.addEventListener('mousemove', (e) => updateLoupe(e.clientX, e.clientY), { passive: true });
@@ -962,4 +986,4 @@ window.addEventListener('mouseup', () => { if (state.selectionRect) hideLoupe();
 
 // Toolbar labels are drawn in-page — the native tooltip is invisible behind an
 // always-on-top overlay. See ../shared/overlay-tooltip.js.
-window.CopyBoardOverlayTooltip.init('.toolbar');
+window.CopyBoardOverlayTooltip.init('.toolbar, .text-input-container');

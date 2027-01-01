@@ -9,6 +9,8 @@
     <title>CopyBoard Scroll Capture</title>
     <link rel="stylesheet" href="../shared/tokens.css">
     <link rel="stylesheet" href="../shared/overlay-tooltip.css">
+    <link rel="stylesheet" href="../shared/tools.css">
+    <link rel="stylesheet" href="../shared/capture.css">
     <link rel="stylesheet" href="scroller.css">
     <script src="../shared/api-tauri.js"></script>
     <script src="../shared/theme.js"></script>
@@ -21,7 +23,7 @@
     <canvas id="overlay-canvas"></canvas>
 
     <div id="selection-box" class="selection-box hidden">
-        <div id="dimensions-label" class="dimensions-label">0 x 0</div>
+        <div id="dimensions-label" class="dimensions-label">0 × 0</div>
         <div class="resize-handle nw" data-handle="nw"></div>
         <div class="resize-handle n" data-handle="n"></div>
         <div class="resize-handle ne" data-handle="ne"></div>
@@ -41,11 +43,13 @@
         <canvas id="anchor-canvas"></canvas>
         <span id="anchor-label" class="anchor-label">en son yakalanan</span>
     </div>
+    <!-- One message at a time: a warning comes first in here so that, while it shows, the
+         stylesheet can put away what it contradicts ("Yakalanıyor") or outranks. -->
     <div id="hud" class="hud hidden">
+        <span id="hud-warn" class="hud-warn hidden"></span>
         <span class="hud-dot"></span>
         <span id="hud-main" class="hud-main">Şimdi kaydırın</span>
         <span id="hud-stats" class="hud-stats"></span>
-        <span id="hud-warn" class="hud-warn hidden"></span>
         <span id="hud-hint" class="hud-hint">Kaydırmayı bırakınca biter</span>
     </div>
 
@@ -58,30 +62,28 @@
     </div>
 
     <div id="toolbar" class="toolbar hidden">
-        <button class="text-btn primary" id="btn-start" title="Kaydırmalı yakalamayı başlat">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                stroke-linejoin="round">
-                <path d="M12 5v14" />
+        <button class="bar-btn labelled primary" id="btn-start" title="Kaydırmalı yakalamayı başlat">
+            <svg viewBox="0 0 24 24">
+                <path d="M12 4v15" />
                 <polyline points="6 13 12 19 18 13" />
             </svg>
             <span>Başlat</span>
         </button>
-        <button class="text-btn primary" id="btn-finish" title="Yakalamayı bitir ve birleştir">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                stroke-linejoin="round">
+        <button class="bar-btn labelled primary" id="btn-finish" title="Yakalamayı bitir ve birleştir">
+            <svg viewBox="0 0 24 24">
                 <polyline points="20 6 9 17 4 12" />
             </svg>
             <span>Bitir</span>
         </button>
-        <button class="text-btn" id="btn-copy" title="Panoya kopyala">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="bar-btn labelled primary" id="btn-copy" title="Panoya kopyala (Enter)">
+            <svg viewBox="0 0 24 24">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                 <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
             </svg>
             <span>Kopyala</span>
         </button>
-        <button class="text-btn" id="btn-save" title="Dosyaya kaydet">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="bar-btn labelled" id="btn-save" title="Dosyaya kaydet">
+            <svg viewBox="0 0 24 24">
                 <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
                 <polyline points="17 21 17 13 7 13 7 21" />
                 <polyline points="7 3 7 8 15 8" />
@@ -89,8 +91,8 @@
             <span>Kaydet</span>
         </button>
         <div class="divider"></div>
-        <button class="icon-btn close" id="btn-close" title="Kapat">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="bar-btn close" id="btn-close" title="Kapat (Esc)">
+            <svg viewBox="0 0 24 24">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
             </svg>
@@ -102,6 +104,7 @@
     <script src="../shared/i18n.js"></script>
     <script src="../shared/overlay-tooltip.js"></script>
     <script src="../shared/canvas-guard.js"></script>
+    <script src="../shared/capture-ui.js"></script>
     <script type="module" src="scroller.js"></script>
 </body>
 

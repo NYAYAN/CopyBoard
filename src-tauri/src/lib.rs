@@ -169,6 +169,8 @@ pub fn run() {
             commands::viewer::viewer_toggle_maximize,
             commands::viewer::viewer_compare_images,
             commands::viewer::viewer_copy_annotated,
+            commands::viewer::viewer_save_image,
+            commands::viewer::viewer_set_on_top,
             commands::widget::widget_action,
             commands::widget::set_hit_areas,
             commands::widget::set_show_widget,

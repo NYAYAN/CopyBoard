@@ -40,6 +40,12 @@ const previewCanvas = document.getElementById('preview-canvas');
 const previewMeta = document.getElementById('preview-meta');
 const previewWarn = document.getElementById('preview-warn');
 
+// Shared with the other overlays; the values are in ../shared/tokens.css.
+const { token, watchBox, freeTop } = window.CopyBoardCaptureUI;
+const DIM = token('--capture-dim');
+const DIM_IDLE = token('--capture-dim-idle');
+const placeLabel = watchBox(selectionBox, toolbar); // the frame, the handles and the size label are drawn by CSS
+
 // Örnekleme AKIŞIN hızıyla yürüyor: yeni kare geldiyse örnekle, gelmediyse bekle.
 //
 // ⚠ Eskiden `setInterval(40)` vardı ve GÖVDESİNDE de `< 40 ms` koruması vardı; ikisi
@@ -235,27 +241,26 @@ function paintScreen() {
 function drawOverlay(x, y, w, h) {
     const sx = state.scaleX != null ? state.scaleX : state.dpr;
     const sy = state.scaleY != null ? state.scaleY : state.dpr;
+    fillOverlay(DIM);
+    // Whole pixels, like the box CSS puts the frame around: a hole that ends half way
+    // through one leaves a grey hairline inside the frame.
+    const left = Math.round(x * sx), top = Math.round(y * sy);
+    overlayCtx.clearRect(left, top, Math.round((x + w) * sx) - left, Math.round((y + h) * sy) - top);
+}
+
+function fillOverlay(colour) {
     overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    overlayCtx.save();
-    overlayCtx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    overlayCtx.fillStyle = colour;
     overlayCtx.fillRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    overlayCtx.globalCompositeOperation = 'destination-out';
-    overlayCtx.fillStyle = 'rgba(0,0,0,1)';
-    overlayCtx.fillRect(x * sx, y * sy, w * sx, h * sy);
-    overlayCtx.restore();
-    overlayCtx.save();
-    overlayCtx.strokeStyle = '#ffffff';
-    overlayCtx.globalAlpha = 0.9;
-    overlayCtx.lineWidth = Math.max(1, 2 * sx);
-    overlayCtx.strokeRect(x * sx, y * sy, w * sx, h * sy);
-    overlayCtx.restore();
 }
 
 function repaintOverlay() {
     if (state.phase === 'capture') return;
+    // No hole behind the finished picture: the region it came from is no longer the point.
+    if (state.phase === 'review') { fillOverlay(DIM); return; }
     const r = state.selectionRect;
     if (r) drawOverlay(r.x, r.y, r.w, r.h);
-    else drawOverlay(0, 0, window.innerWidth, window.innerHeight);
+    else fillOverlay(DIM_IDLE);
 }
 
 function resizeCanvas() {
@@ -360,13 +365,14 @@ function resetSelection() {
     selectionBox.classList.add('hidden');
     toolbar.classList.add('hidden');
     document.body.classList.remove('selecting');
+    instruction.style.top = '';
     repaintOverlay();
 }
 
 function updateDimensions(w, h) {
     const sx = state.scaleX != null ? state.scaleX : state.dpr;
     const sy = state.scaleY != null ? state.scaleY : state.dpr;
-    dimensionsLabel.textContent = `${Math.round(w * sx)} x ${Math.round(h * sy)}`;
+    dimensionsLabel.textContent = `${Math.round(w * sx)} × ${Math.round(h * sy)}`;
 }
 
 // Centred under the selection, flipped above it when there is no room below.
@@ -385,6 +391,8 @@ function placeToolbar() {
     toolbar.style.top = top + 'px';
 }
 
+// The counters go next to the region, on whichever side is free: above it, or past the strip
+// that shows where to scroll back to, or below, or past the toolbar.
 function placeHud() {
     const r = state.selectionRect;
     if (!r) return;
@@ -392,10 +400,32 @@ function placeHud() {
     const hh = hud.offsetHeight;
     let left = r.x + (r.w - hw) / 2;
     left = Math.max(10, Math.min(left, window.innerWidth - hw - 10));
-    let top = r.y - hh - 12;
-    if (top < 10) top = Math.min(r.y + r.h + 12, window.innerHeight - hh - 10);
+    const region = { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h };
+    const others = [toolbar.getBoundingClientRect()];
+    if (anchorShown) others.push(anchor.getBoundingClientRect());
+    const around = [region, ...others].flatMap((b) => [b.top - hh - 12, b.bottom + 12]);
+    let top = freeTop(hud, left, around, [region, ...others]);
+    // A region as tall as the screen: over it. What is behind is still captured, the
+    // overlay is not part of the picture.
+    if (top == null) top = freeTop(hud, left, [r.y + 12, r.y + r.h - hh - 12, ...around], others);
+    if (top == null) top = Math.max(10, r.y + 12);
     hud.style.left = left + 'px';
     hud.style.top = top + 'px';
+}
+
+// The hint names the next step, so it stays — but clear of the toolbar and the size label, and
+// over the region only when there is nowhere else.
+function placeHint() {
+    placeLabel();
+    const left = instruction.getBoundingClientRect().left;
+    const h = instruction.offsetHeight;
+    const bar = toolbar.getBoundingClientRect();
+    const region = selectionBox.getBoundingClientRect();
+    const size = dimensionsLabel.getBoundingClientRect();
+    const tops = [20, window.innerHeight - h - 64, bar.bottom + 10, bar.top - h - 10];
+    let top = freeTop(instruction, left, tops, [bar, size, region]);
+    if (top == null) top = freeTop(instruction, left, tops, [bar, size]);
+    instruction.style.top = (top == null ? 20 : top) + 'px';
 }
 
 window.addEventListener('mousedown', (e) => {
@@ -477,6 +507,7 @@ window.addEventListener('mousemove', (e) => {
 
 window.addEventListener('mouseup', () => {
     if (state.phase !== 'select') return;
+    document.body.classList.remove('selecting'); // first: the hint is placed by its size
     if (state.isResizing || state.isMoving || state.isSelecting) {
         const b = selectionBox.getBoundingClientRect();
         if (state.isSelecting && (b.width < 10 || b.height < 10)) { resetSelection(); return; }
@@ -485,7 +516,6 @@ window.addEventListener('mouseup', () => {
         showRegionHint();
     }
     state.isResizing = state.isMoving = state.isSelecting = false;
-    document.body.classList.remove('selecting');
 });
 
 // Warn about a region the stitcher cannot work with BEFORE the user starts scrolling.
@@ -499,6 +529,7 @@ function showRegionHint() {
         instruction.textContent = t('Başlat’a basın, sonra bu alanın üstünde kaydırın');
         instruction.classList.remove('warn');
     }
+    placeHint();
 }
 
 // Selection in PHYSICAL pixels of the captured display, clamped to it.
@@ -563,6 +594,7 @@ async function beginCapture() {
         console.error('Scroll capture stream failed:', err);
         instruction.textContent = t('Ekran akışı başlatılamadı: ') + ((err && err.message) || err);
         instruction.classList.add('warn');
+        placeHint();
         stopStream();
         return;
     }
@@ -592,8 +624,8 @@ async function beginCapture() {
     hud.classList.remove('hidden');
     hudWarn.classList.add('hidden');
     updateHud(t('Şimdi kaydırın'));
-    placeHud();
     placeToolbar();
+    placeHud();
 
     // The main process already closed the other monitors' overlays and armed a global
     // Escape inside `scrollBegin` above (Rust `scroll_begin`). From here the window passes
@@ -877,7 +909,7 @@ function updateHud(main) {
     hudMain.textContent = main;
     const rows = totalRows;
     hudStats.textContent = rows
-        ? t('{h} px · {n} birleşim', { h: rows, n: stitcher.commits })
+        ? t('{h} px · {n} parça', { h: rows, n: stitcher.commits })
         : '';
 }
 
@@ -887,7 +919,9 @@ function refreshHud(now) {
     } else if (!stitcher.started) {
         updateHud(t('Şimdi kaydırın'));
     } else if (autoMode === 'running' && now - lastMotionAt <= IDLE_HINT_MS + autoLatency()) {
-        updateHud(t('Otomatik kaydırılıyor'));
+        // Sayfanın sonundan başlandıysa aşağısı yok, uygulama yukarı çeviriyor (autoscroll.js).
+        // Söylenmezse ters çalışıyor sanılıyor (kullanıcı, 2027-01-01).
+        updateHud(lastSide === 'top' ? t('Sayfanın sonundasınız, yukarı kaydırılıyor') : t('Otomatik kaydırılıyor'));
     } else if (now - lastMotionAt > IDLE_HINT_MS) {
         // Follows the same clock as the finish: announcing "finishing" while the user is
         // mid-scroll was the visible half of the bug that ended those captures.
@@ -1122,6 +1156,7 @@ function finishCapture(note) {
             ? t('Hiçbir şey yakalanamadı — çok hızlı kaydırıldı, daha küçük adımlarla deneyin')
             : t('Hiçbir şey yakalanamadı — Başlat’a bastıktan sonra alanın üstünde kaydırın');
         instruction.classList.add('warn');
+        placeHint();
         return;
     }
 

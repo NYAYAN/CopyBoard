@@ -21,6 +21,7 @@ const t = (s, v) => (typeof window !== 'undefined' && window.CopyBoardI18n ? win
 const ICONS = {
     play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5v15l12-7.5z"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+    empty: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="13" height="14" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
 };
 
@@ -66,11 +67,20 @@ export function render(opts) {
     // saklayıp geri veriyoruz; liste kısaldıysa tarayıcı yeni tabana kırpıyor.
     const keepScroll = grid.scrollTop;
     grid.innerHTML = '';
+    grid.classList.toggle('vacant', !items.length);
 
     if (!items.length) {
+        // Öteki boş listelerle aynı görünüm (bkz. gallery.js).
         const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        empty.textContent = t('Henüz video kaydı yok.');
+        empty.className = 'empty';
+        empty.innerHTML = ICONS.empty;
+        const title = document.createElement('div');
+        title.className = 'empty-title';
+        title.textContent = t('Video yok');
+        const desc = document.createElement('div');
+        desc.className = 'empty-desc';
+        desc.textContent = t('Kaydettiğiniz ekran videoları burada birikir.');
+        empty.append(title, desc);
         grid.appendChild(empty);
         if (elements.videosCount) elements.videosCount.textContent = '';
         return;

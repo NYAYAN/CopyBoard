@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::state::AppState;
 use crate::windows::viewer::LABEL;
@@ -159,6 +160,58 @@ pub async fn viewer_minimize(app: tauri::AppHandle) {
 #[tauri::command]
 pub async fn viewer_toggle_maximize(app: tauri::AppHandle) {
     toggle_maximize(&app);
+}
+
+/// "Üstte tut": pencere öbür pencerelerin önünde kalır.
+#[tauri::command]
+pub async fn viewer_set_on_top(window: tauri::WebviewWindow, on: bool) {
+    if let Err(e) = window.set_always_on_top(on) {
+        log::warn!("görüntüleyici üstte tutulamadı ({on}): {e}");
+    }
+}
+
+/// "Kaydet": ekrandaki resim, çizimleriyle birlikte, kullanıcının seçtiği dosyaya.
+///
+/// Yakalama ekranının `save_png`'si burada kullanılmıyor: o, panel açılırken overlay'i
+/// indirip vazgeçilince yeniden en üste kaldırıyor ve resmi galeriye ekliyor. Bu pencere
+/// en üstte durmuyor, resim de zaten galeriden geliyor.
+#[tauri::command]
+pub async fn viewer_save_image(app: tauri::AppHandle, window: tauri::WebviewWindow, data_url: String) {
+    let Some(png) = super::capture::decode_data_url_pub(&data_url) else {
+        crate::windows::toast::show(&app, "Kaydetme Hatası: görüntü çözülemedi", "error");
+        return;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+
+    let mut panel = app
+        .dialog()
+        .file()
+        .set_title("Kaydet")
+        .set_file_name(format!("snip_{stamp}.png"))
+        .add_filter("Images", &["png"])
+        .set_parent(&window);
+    if let Ok(dir) = app.path().picture_dir() {
+        panel = panel.set_directory(dir);
+    }
+    panel.save_file(move |path| {
+        let Some(path) = path else { return }; // vazgeçildi
+        let saved = path
+            .into_path()
+            .map_err(|e| e.to_string())
+            .and_then(|p| std::fs::write(&p, &png).map_err(|e| e.to_string()));
+        match saved {
+            Ok(()) => crate::windows::toast::show(&app, "Resim Kaydedildi.", "success"),
+            Err(e) => {
+                log::error!("görüntüleyiciden kaydedilemedi: {e}");
+                let state = app.state::<AppState>();
+                let msg = crate::i18n::t_vars(&state.store, "Kaydetme Hatası: {error}", &[("error", &e)]);
+                crate::windows::toast::show(&app, &msg, "error");
+            }
+        }
+    });
 }
 
 /// Karşılaştırma ızgarası TAM görüntüleri istiyor: görüntüleyicinin elinde bunlardan

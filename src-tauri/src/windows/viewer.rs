@@ -10,6 +10,10 @@ pub const LABEL: &str = "viewer";
 
 /// Araç çubuğu satırı + alttaki küçük resim şeridi.
 const CHROME_H: f64 = 44.0 + 64.0;
+/// Soldaki çizim araçları (`viewer.css`, `.rail`) en geniş hâliyle, alçak pencerede iki
+/// sütun. Pencere bu kadar geniş açılıyor ki araçlar resimden yer almasın; tek sütunken
+/// artan, resmin çevresindeki boşluğa kalıyor.
+const CHROME_W: f64 = 82.0;
 /// `viewer.css`'teki `.stage` dolgusu — en küçük boşluk.
 const STAGE_PAD: f64 = 10.0;
 /// Yer varken görüntünün sahnenin ne kadarını kaplayacağı.
@@ -35,7 +39,7 @@ pub fn bounds_for(image_w: f64, image_h: f64, m: &MonitorInfo) -> (f64, f64, f64
     let stage_w = (image_w * scale / FILL).round().min(room_w.floor());
     let stage_h = (image_h * scale / FILL).round().min(room_h.floor());
 
-    let width = (stage_w + pad_h).max(MIN_W);
+    let width = (stage_w + CHROME_W + pad_h).max(MIN_W);
     let height = (stage_h + CHROME_H + pad_h).max(MIN_H);
     let x = m.work_x + (m.work_width - width) / 2.0;
     let y = m.work_y + (m.work_height - height) / 2.0;
@@ -147,7 +151,7 @@ mod tests {
         // Sahne resimden BÜYÜK açılmalı — resim çerçeveye yapışmasın.
         let m = mon();
         let (_, _, w, h) = bounds_for(400.0, 300.0, &m);
-        assert!(w > 400.0 + STAGE_PAD * 2.0, "genişlikte boşluk yok: {w}");
+        assert!(w > 400.0 + CHROME_W + STAGE_PAD * 2.0, "genişlikte boşluk yok: {w}");
         assert!(h > 300.0 + CHROME_H, "yükseklikte boşluk yok: {h}");
     }
 

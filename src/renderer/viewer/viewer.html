@@ -8,63 +8,101 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ekran Görüntüsü</title>
     <link rel="stylesheet" href="../shared/tokens.css">
+    <link rel="stylesheet" href="../shared/tools.css">
     <link rel="stylesheet" href="viewer.css">
     <script src="../shared/api-tauri.js"></script>
     <script src="../shared/theme.js"></script>
 </head>
 
 <body>
+    <!-- What to do with the picture · what to take away from it · the window. Narrow windows
+         drop the words, never a button (viewer.css). What is rarely needed is behind "…", in
+         every width. What is done by hand is on the rail. .tb-single: not while comparing. -->
     <div class="toolbar">
         <div class="title" id="viewer-title">Ekran Görüntüsü</div>
         <div class="toolbar-actions">
-            <!-- One segmented control: out · readout (click = 1:1) · in. Label and
-                 disabled states are filled by viewer.js. Deliberately NOT .tb-single: it is
-                 the one "current shot" control that still means something over a grid,
-                 where it drives every pane at once. -->
-            <div class="tb-zoom" role="group" aria-label="Yakınlaştırma">
-                <button id="zoom-out" class="tb-btn zoom-step" title="Uzaklaştır (Ctrl/Cmd −)"
-                    aria-label="Uzaklaştır">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-                        stroke-linecap="round">
-                        <path d="M5 12h14" />
-                    </svg>
-                </button>
-                <button id="zoom-btn" class="tb-btn zoom" title="Gerçek boyut (%100) — tekrar tıkla: sığdır">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                        <circle cx="11" cy="11" r="7" />
-                        <path d="M20 20l-4.4-4.4" />
-                    </svg>
-                    <span id="zoom-label">100%</span>
-                </button>
-                <button id="zoom-in" class="tb-btn zoom-step" title="Yakınlaştır (Ctrl/Cmd +)"
-                    aria-label="Yakınlaştır">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-                        stroke-linecap="round">
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
-                </button>
-            </div>
-            <!-- The five tools live in one container so that a narrow window (a tall scroll
-                 capture makes the viewer narrow) can fold them into the "…" menu below;
-                 the window controls after them must never leave the visible row. -->
-            <div class="tb-tools" id="tb-tools">
-            <!-- Opens the picker; the button stays out of .tb-single because it is the way
-                 back out of compare mode too. -->
-            <button id="compare-btn" class="tb-btn" title="Resimleri Karşılaştır">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-                    <rect x="3" y="5" width="7.5" height="14" rx="1.5" />
-                    <rect x="13.5" y="5" width="7.5" height="14" rx="1.5" />
-                </svg>
-                Karşılaştır
-            </button>
-            <button id="draw-btn" class="tb-btn tb-single" title="Çizim Araçları">
+            <button id="crop-btn" class="tb-btn task tb-single" title="Resmi kırp" aria-label="Kırp">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                     stroke-linejoin="round">
-                    <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                    <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                    <path d="M18 22V8a2 2 0 0 0-2-2H2" />
                 </svg>
-                Çiz
+                <span>Kırp</span>
             </button>
-            <button id="copy-btn" class="tb-btn tb-single" title="Panoya Kopyala">
+            <button id="read-btn" class="tb-btn task tb-single" title="Resimdeki yazıyı kopyala" aria-label="Metin oku">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <path d="M7 21H5a2 2 0 0 1-2-2v-2M17 21h2a2 2 0 0 0 2-2v-2M7 3H5a2 2 0 0 0-2 2v2M17 3h2a2 2 0 0 1 2 2v2" />
+                    <path d="M7 8h10M7 12h10M7 16h10" />
+                </svg>
+                <span>Metin oku</span>
+            </button>
+            <div class="drop-box tb-single">
+                <button id="more-btn" class="tb-btn more" title="Daha fazla" aria-label="Daha fazla">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                        <circle cx="5" cy="12" r="2" />
+                        <circle cx="12" cy="12" r="2" />
+                        <circle cx="19" cy="12" r="2" />
+                    </svg>
+                </button>
+                <div class="drop-panel drop-list menu" id="tb-tools">
+                    <button type="button" id="compare-btn" class="drop-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <rect x="3" y="5" width="7.5" height="14" rx="1.5" />
+                            <rect x="13.5" y="5" width="7.5" height="14" rx="1.5" />
+                        </svg>
+                        <span>Karşılaştır</span>
+                    </button>
+                    <button type="button" id="rotate-btn" class="drop-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+                            <path d="M20 4v7h-7" />
+                        </svg>
+                        <span>Döndür</span>
+                    </button>
+                    <button type="button" id="color-btn" class="drop-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="m2 22 1-1h3l9-9M3 21v-3l9-9" />
+                            <path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z" />
+                        </svg>
+                        <span>Renk kodu al</span>
+                    </button>
+                    <button type="button" id="pin-btn" class="drop-item" aria-pressed="false">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="M12 17v5M8 3h8l-1 7 3 3v2H6v-2l3-3z" />
+                        </svg>
+                        <span>Üstte tut</span>
+                    </button>
+                    <button type="button" id="clear-btn" class="drop-item" disabled>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="M8 20h12M5.2 13.2 13.6 4.8a2 2 0 0 1 2.8 0l3 3a2 2 0 0 1 0 2.8L11.6 18.4a2 2 0 0 1-1.4.6H9a2 2 0 0 1-1.4-.6L5.2 16a2 2 0 0 1 0-2.8zM9.5 9l6 6" />
+                        </svg>
+                        <span>Değişiklikleri temizle</span>
+                    </button>
+                    <button type="button" id="folder-btn" class="drop-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                        </svg>
+                        <span>Klasörde Göster</span>
+                    </button>
+                    <span class="drop-rule"></span>
+                    <button type="button" id="delete-btn" class="drop-item danger">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+                        </svg>
+                        <span>Sil</span>
+                    </button>
+                </div>
+            </div>
+            <span class="tb-line tb-single"></span>
+            <button id="copy-btn" class="tb-btn primary tb-single" title="Panoya Kopyala">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                     stroke-linejoin="round">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
@@ -72,29 +110,13 @@
                 </svg>
                 <span id="copy-label">Kopyala</span>
             </button>
-            <button id="folder-btn" class="tb-btn tb-single" title="Klasörde Göster">
+            <button id="save-btn" class="tb-btn save tb-single" title="Dosyaya kaydet" aria-label="Kaydet">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                     stroke-linejoin="round">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                    <path d="M17 21v-8H7v8M7 3v5h8" />
                 </svg>
-                Klasör
-            </button>
-            <button id="delete-btn" class="tb-btn danger tb-single" title="Bu ekran görüntüsünü sil">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                </svg>
-                Sil
-            </button>
-            </div>
-            <!-- Shown only when the tools above are folded away (body.tb-collapsed). -->
-            <button id="more-btn" class="tb-btn more" title="Daha fazla" aria-label="Daha fazla"
-                aria-haspopup="true" aria-expanded="false">
-                <svg viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="5" cy="12" r="2" />
-                    <circle cx="12" cy="12" r="2" />
-                    <circle cx="19" cy="12" r="2" />
-                </svg>
+                <span>Kaydet</span>
             </button>
             <!-- Window controls. The window is frameless, so these are ours to draw. They are
                  NOT .tb-single: the frame is not the picture, and stays operable while
@@ -123,118 +145,138 @@
         </div>
     </div>
 
-    <!-- Annotation tools — same set (and icons) as the snipper's toolbar, so a capture
-         can be marked up the same way whether it's fresh or pulled back out of the gallery. -->
-    <div class="drawbar" id="drawbar" hidden>
-        <div class="db-group" id="tool-group">
-            <button class="db-btn tool active" data-tool="pen" title="Kalem" aria-label="Kalem">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
+    <!-- The tools, along the left edge and always there: taking one is one press, and the
+         picture stays where it is. The same buttons, icons and order as the snipper's toolbar
+         (../shared/tools.css), so a capture is marked up the same way whether it's fresh or
+         pulled back out of the gallery. The pointer comes first: it is what is left when
+         nothing is held. The lines between the groups are drawn by CSS, the tool tips by
+         viewer.js. -->
+    <div class="rail tb-single" role="toolbar" aria-label="Çizim Araçları" aria-orientation="vertical">
+        <div class="rail-group" id="tool-group">
+            <button class="bar-btn tool" data-tool="select" aria-label="Seç ve taşı">
+                <svg viewBox="0 0 24 24">
+                    <path d="M5 3.5 19 11l-6.2 1.9L10 19z" />
+                </svg>
+            </button>
+            <button class="bar-btn tool" data-tool="pen" aria-label="Kalem">
+                <svg viewBox="0 0 24 24">
                     <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
                 </svg>
             </button>
-            <button class="db-btn tool" data-tool="rect" title="Kare" aria-label="Kare">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+            <button class="bar-btn tool" data-tool="highlight" aria-label="Fosforlu kalem">
+                <svg viewBox="0 0 24 24">
+                    <path d="m9 11-6 6v3h9l3-3" />
+                    <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+                </svg>
+            </button>
+            <button class="bar-btn tool" data-tool="rect" aria-label="Kare">
+                <svg viewBox="0 0 24 24">
                     <rect x="4" y="4" width="16" height="16" rx="2" />
                 </svg>
             </button>
-            <button class="db-btn tool" data-tool="circle" title="Yuvarlak" aria-label="Yuvarlak">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <button class="bar-btn tool" data-tool="circle" aria-label="Yuvarlak">
+                <svg viewBox="0 0 24 24">
                     <circle cx="12" cy="12" r="9" />
                 </svg>
             </button>
-            <button class="db-btn tool" data-tool="arrow" title="Ok" aria-label="Ok">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
+            <button class="bar-btn tool" data-tool="arrow" aria-label="Ok">
+                <svg viewBox="0 0 24 24">
                     <line x1="4" y1="20" x2="20" y2="4" />
-                    <polyline points="14 4 20 4 20 10" />
+                    <polyline points="12 4 20 4 20 12" />
                 </svg>
             </button>
-            <button class="db-btn tool" data-tool="text" title="Metin" aria-label="Metin">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <button class="bar-btn tool" data-tool="text" aria-label="Metin">
+                <svg viewBox="0 0 24 24">
                     <polyline points="4 7 4 4 20 4 20 7" />
                     <line x1="9" y1="20" x2="15" y2="20" />
                     <line x1="12" y1="4" x2="12" y2="20" />
                 </svg>
             </button>
-            <button class="db-btn tool" data-tool="blur" title="Bulanıklaştır" aria-label="Bulanıklaştır">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="3" />
-                    <circle cx="12" cy="12" r="7" opacity="0.5" />
-                    <circle cx="12" cy="12" r="10" opacity="0.3" />
+            <button class="bar-btn tool" data-tool="number" aria-label="Numara">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M10 9.6 12.6 8v8" />
                 </svg>
             </button>
-            <button class="db-btn tool" data-tool="crop" title="Alan Seç (Kırp)" aria-label="Alan Seç">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
-                    <path d="M6 1v16a2 2 0 0 0 2 2h16" />
-                    <path d="M1 6h16a2 2 0 0 1 2 2v16" />
+            <button class="bar-btn tool" data-tool="blur" aria-label="Bulanıklaştır">
+                <svg viewBox="0 0 24 24">
+                    <path class="solid" d="M4 4h5.3v5.3H4zM14.7 4H20v5.3h-5.3zM9.3 9.3h5.4v5.4H9.3zM4 14.7h5.3V20H4zM14.7 14.7H20V20h-5.3z" />
                 </svg>
             </button>
         </div>
-        <div class="db-sep"></div>
-        <!-- Swatches are built in viewer.js: this window's CSP forbids inline style attributes. -->
-        <div class="db-group" id="color-group"></div>
-        <div class="db-sep"></div>
-        <div class="db-group" id="size-group">
-            <button class="db-btn size" data-size="thin" title="İnce" aria-label="İnce"><span
-                    class="dot s1"></span></button>
-            <button class="db-btn size active" data-size="med" title="Orta" aria-label="Orta"><span
-                    class="dot s2"></span></button>
-            <button class="db-btn size" data-size="thick" title="Kalın" aria-label="Kalın"><span
-                    class="dot s3"></span></button>
+        <!-- The inks lie open where there is room and fold into their button where there is
+             not. Built in viewer.js: this window's CSP forbids inline style attributes. -->
+        <div class="rail-group" id="look-group">
+            <div class="drop-box" id="ink-group">
+                <button class="bar-btn drop" id="ink-btn" title="Renkler" aria-label="Renkler">
+                    <span class="ink-now" id="ink-now"></span>
+                </button>
+                <div class="drop-panel inks" id="color-group"></div>
+            </div>
+            <div class="drop-box" id="size-group">
+                <button class="bar-btn drop" id="size-btn">
+                    <span class="stroke med" id="size-now"></span>
+                </button>
+                <div class="drop-panel drop-list" id="size-panel">
+                    <button type="button" class="drop-item size" data-size="thin">
+                        <span class="stroke thin"></span>
+                        <span class="for-line">İnce</span><span class="for-writing">Küçük</span>
+                    </button>
+                    <button type="button" class="drop-item size active" data-size="med">
+                        <span class="stroke med"></span>
+                        <span class="for-line">Orta</span><span class="for-writing">Orta</span>
+                    </button>
+                    <button type="button" class="drop-item size" data-size="thick">
+                        <span class="stroke thick"></span>
+                        <span class="for-line">Kalın</span><span class="for-writing">Büyük</span>
+                    </button>
+                    <button type="button" class="drop-item size" data-size="max">
+                        <span class="stroke max"></span>
+                        <span class="for-line">Çok kalın</span><span class="for-writing">Çok büyük</span>
+                    </button>
+                </div>
+            </div>
         </div>
-        <div class="db-sep"></div>
-        <div class="db-group">
-            <button class="db-btn" id="undo-btn" title="Geri Al (Ctrl/Cmd+Z)" aria-label="Geri Al" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
+        <div class="rail-group">
+            <button class="bar-btn" id="undo-btn" title="Geri Al (Ctrl/Cmd+Z)" aria-label="Geri Al" disabled>
+                <svg viewBox="0 0 24 24">
                     <path d="M3 7v6h6" />
                     <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3" />
                 </svg>
             </button>
-            <button class="db-btn" id="clear-btn" title="Çizimleri Temizle" aria-label="Çizimleri Temizle" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                    stroke-linejoin="round">
-                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+            <button class="bar-btn" id="redo-btn" title="İleri Al (Ctrl/Cmd+Y)" aria-label="İleri Al" disabled>
+                <svg viewBox="0 0 24 24">
+                    <path d="M21 7v6h-6" />
+                    <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3" />
                 </svg>
             </button>
         </div>
-    </div>
-
-    <!-- Compare mode's second row, in the same slot as the drawbar (the two modes are
-         mutually exclusive). While picking it counts the selection and offers the start
-         button; while showing it carries the layout choice. -->
-    <div class="cmpbar" id="cmpbar" hidden>
-        <span class="cmp-hint" id="cmp-hint"></span>
-        <div class="cmp-spacer"></div>
-        <div class="cmp-seg" id="cmp-layout" role="group" aria-label="Yerleşim">
-            <button class="tb-btn cmp-mode" data-layout="pair" title="Ekranda iki resim">2'li</button>
-            <button class="tb-btn cmp-mode" data-layout="quad" title="Ekranda dört resim">4'lü</button>
-            <button class="tb-btn cmp-mode active" data-layout="row" title="Hepsi tek sırada, yan yana">Yatay</button>
-        </div>
-        <!-- Only while picking, and it acts on the picture ON THE STAGE — which is the
-             point: you look at it first, then decide. The strip's badges do the same job
-             without leaving the picture you are on. -->
-        <button class="tb-btn cmp-add" id="cmp-add">Karşılaştırmaya ekle</button>
-        <button class="tb-btn cmp-go" id="cmp-start" disabled>Karşılaştır</button>
-        <button class="tb-btn" id="cmp-exit" title="Karşılaştırmayı kapat (Esc)">Kapat</button>
     </div>
 
     <div class="stage" id="viewer-stage">
         <img id="viewer-img" alt="Ekran görüntüsü">
         <canvas id="viewer-canvas"></canvas>
-        <!-- Corner brackets marking the drawable area while the tools are open. -->
-        <div class="draw-frame" id="draw-frame" hidden>
-            <span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span>
-        </div>
+        <!-- Marks the drawable area while there is a tool in hand. -->
+        <div class="draw-frame" id="draw-frame" hidden></div>
         <div class="text-wrap" id="text-wrap" hidden>
             <textarea id="text-input" rows="1" wrap="off" spellcheck="false" placeholder="Metin" autocomplete="off"></textarea>
         </div>
         <!-- Sits under the crop selection: the next move is right where the user's eyes are. -->
         <div class="crop-bar" id="crop-bar" hidden>
-            <button class="cb-btn primary" id="crop-copy">Alanı Kopyala</button>
-            <button class="cb-btn" id="crop-cancel">İptal</button>
+            <button class="bar-btn labelled primary" id="crop-apply" title="Kırp (Enter)">
+                <svg viewBox="0 0 24 24">
+                    <path d="M5 12.5 10 17.5 19.5 7" />
+                </svg>
+                <span>Kırp</span>
+            </button>
+            <button class="bar-btn labelled" id="crop-copy">
+                <svg viewBox="0 0 24 24">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>Alanı Kopyala</span>
+            </button>
+            <button class="bar-btn labelled" id="crop-cancel">İptal</button>
         </div>
     </div>
     <!-- Compare grid: the panes are built in viewer.js — the set changes with every pick,
@@ -252,9 +294,86 @@
             <path d="M9 18l6-6-6-6" />
         </svg>
     </button>
-    <div class="strip" id="viewer-strip"></div>
+
+    <!-- Compare mode's own row, next to the strip it is picked from. While picking it counts
+         the selection and offers the start button; while showing it carries the layout
+         choice. -->
+    <div class="cmpbar" id="cmpbar" hidden>
+        <span class="cmp-hint" id="cmp-hint"></span>
+        <div class="cmp-spacer"></div>
+        <div class="cmp-seg" id="cmp-layout" role="group" aria-label="Yerleşim">
+            <button class="tb-btn cmp-mode" data-layout="pair" title="Ekranda iki resim">2'li</button>
+            <button class="tb-btn cmp-mode" data-layout="quad" title="Ekranda dört resim">4'lü</button>
+            <button class="tb-btn cmp-mode active" data-layout="row" title="Hepsi tek sırada, yan yana">Yatay</button>
+        </div>
+        <!-- Only while picking, and it acts on the picture ON THE STAGE — which is the
+             point: you look at it first, then decide. The strip's badges do the same job
+             without leaving the picture you are on. -->
+        <button class="tb-btn cmp-add" id="cmp-add">Karşılaştırmaya ekle</button>
+        <button class="tb-btn cmp-go" id="cmp-start" disabled>Karşılaştır</button>
+        <button class="tb-btn" id="cmp-exit" title="Karşılaştırmayı kapat (Esc)">Kapat</button>
+    </div>
+
+    <!-- The gallery strip, or a word on what to do on the picture while it is being cropped or a
+         colour is being picked from it. -->
+    <div class="foot">
+        <div class="errand">
+            <span class="for-crop">Kalacak alanı sürükleyerek seçin</span>
+            <span class="for-color">Rengini almak istediğiniz yere tıklayın.</span>
+            <button class="bar-btn labelled" id="done-btn">
+                <svg viewBox="0 0 24 24">
+                    <path d="M5 12.5 10 17.5 19.5 7" />
+                </svg>
+                <span>Bitti</span>
+            </button>
+        </div>
+        <div class="strip" id="viewer-strip"></div>
+        <!-- One segmented control: out · readout (click = 1:1) · in. Label and
+             disabled states are filled by viewer.js. Deliberately NOT .tb-single: it is
+             the one "current shot" control that still means something over a grid,
+             where it drives every pane at once. -->
+        <div class="tb-zoom" role="group" aria-label="Yakınlaştırma">
+            <button id="zoom-out" class="tb-btn zoom-step" title="Uzaklaştır (Ctrl/Cmd −)"
+                aria-label="Uzaklaştır">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                    stroke-linecap="round">
+                    <path d="M5 12h14" />
+                </svg>
+            </button>
+            <button id="zoom-btn" class="tb-btn zoom" title="Gerçek boyut (%100) — tekrar tıkla: sığdır">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="M20 20l-4.4-4.4" />
+                </svg>
+                <span id="zoom-label">100%</span>
+            </button>
+            <button id="zoom-in" class="tb-btn zoom-step" title="Yakınlaştır (Ctrl/Cmd +)"
+                aria-label="Yakınlaştır">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                    stroke-linecap="round">
+                    <path d="M12 5v14M5 12h14" />
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- Next to the pointer while picking a colour. -->
+    <div class="color-tag" id="color-tag" hidden>
+        <span class="ink-now" id="color-tag-dot"></span><span id="color-tag-hex"></span>
+    </div>
+
+    <dialog class="ask" id="delete-ask" aria-labelledby="ask-title">
+        <h2 id="ask-title">Ekran görüntüsünü sil</h2>
+        <p>Bu ekran görüntüsü diskten silinecek.</p>
+        <div class="ask-actions">
+            <button type="button" class="tb-btn" id="ask-cancel">Vazgeç</button>
+            <button type="button" class="tb-btn danger" id="ask-delete">Sil</button>
+        </div>
+    </dialog>
     <script src="../shared/i18n.js"></script>
-<script src="viewer.js"></script>
+    <script src="../shared/capture-ui.js"></script>
+    <script src="marks.js"></script>
+    <script src="viewer.js"></script>
 </body>
 
 </html>

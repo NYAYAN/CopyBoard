@@ -40,6 +40,8 @@
     /* row content — the primary reading size */
     --fs-lg: 15px;
     /* view titles */
+    --fs-xl: 17px;
+    /* a window's own heading: a version number, the update dialog */
 
     --fw-regular: 400;
     --fw-medium: 500;
@@ -69,6 +71,19 @@
     --r-xl: 16px;
     --r-full: 999px;
 
+    /* ── Controls ──────────────────────────────────────────────────────────────
+       A drawing tool is the same button in the capture bar and in the image editor. */
+    --tool-size: 32px;
+    --tool-icon: 18px;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    /* "opens a list", used as a mask */
+    --clipboard: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='4.5' width='14' height='16.5' rx='2.5'/%3E%3Cpath d='M9 4.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v.5a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z'/%3E%3C/svg%3E");
+    /* "nothing copied yet", likewise */
+    --ctl-h: 30px;
+    /* fields, dropdowns and buttons inside a window */
+    --ctl-h-lg: 36px;
+    /* the one or two buttons a dialog ends in */
+
     /* ── Motion ────────────────────────────────────────────────────────────────
        Decelerating curves only. Anything that overshoots reads as a toy in a tool the
        user opens fifty times a day. */
@@ -92,6 +107,8 @@
     /* header, footer, cards, group bodies */
     --bg-overlay: #1c1c22;
     /* modals, popovers, tooltips */
+    --bg-glass: rgba(28, 28, 34, 0.94);
+    /* a panel with no window around it: quick paste, the floating tool */
     --bg-inset: rgba(var(--fg-rgb), 0.045);
     /* text fields, wells */
 
@@ -119,6 +136,11 @@
     --accent-text: #a78bfa;
     --accent-soft: rgba(139, 92, 246, 0.16);
     --accent-ring: rgba(139, 92, 246, 0.4);
+    /* Anything FILLED with the accent that carries a label or an icon. White on --accent
+       is 4.23:1, short of the 4.5:1 small text needs; this is 5.06:1. Hover deepens it:
+       a lighter violet would lose the label. */
+    --accent-solid: #7c4dee;
+    --accent-solid-hover: #6b3bdf;
 
     --success: #3fce6d;
     --success-soft: rgba(63, 206, 109, 0.14);
@@ -131,6 +153,7 @@
        AS text on the window background; white on it measures 3.4:1, under the 4.5:1 that
        12px button text needs. This is the same hue taken down to 5:1. */
     --danger-solid: #d32f2f;
+    --danger-solid-hover: #b92626;
     --danger-soft: rgba(242, 84, 91, 0.13);
     --danger-soft-strong: rgba(242, 84, 91, 0.22);
     --warning: #f0c04a;
@@ -146,17 +169,54 @@
        self-delineating; a pale one over a pale screenshot is not, so the light theme pays
        for the switch with a hairline ring and a deeper drop shadow — that is what
        --overlay-shadow carries, and why it isn't just --shadow-lg. */
-    --overlay-surface: rgba(24, 24, 27, 0.92);
+    --overlay-surface: rgba(24, 24, 27, 0.96);
     --overlay-hover: rgba(255, 255, 255, 0.12);
     --overlay-active: rgba(255, 255, 255, 0.18);
-    --overlay-border: rgba(255, 255, 255, 0.12);
+    --overlay-border: rgba(255, 255, 255, 0.16);
+    --overlay-ring: rgba(255, 255, 255, 0.4);
+    /* the selected tool, a sound that is on: tinted, so that the one FILLED button on a
+       bar is the one the bar is for */
+    --overlay-on: rgba(139, 92, 246, 0.3);
+    --overlay-on-ring: rgba(167, 139, 250, 0.6);
+    --overlay-on-text: #d8ccff;
+    /* around a colour dot that could be the bar's own colour */
+    --overlay-surface-solid: #18181b;
     --overlay-text: #f2f2f7;
-    --overlay-text-dim: rgba(255, 255, 255, 0.62);
-    --overlay-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    --overlay-text-dim: rgba(255, 255, 255, 0.68);
+    --overlay-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 12px 32px rgba(0, 0, 0, 0.45);
+    /* Status colours as TEXT on that surface. --danger is tuned for the window background
+       and drops to 4.2:1 here once a white page shines through. */
+    --overlay-danger: #ff868b;
+    --overlay-warning: #f5c95c;
+    --overlay-success: #4fd97b;
+
+    /* ── Marks on the screen itself ────────────────────────────────────────────
+       The dimming, the selection frame, its handles and the size label sit on the user's
+       picture, not on a surface of ours. A picture has no theme, so these do not follow
+       one. Every mark has two tones, a line and a halo: whatever is under it, one of the
+       two stands out. The canvases read them through shared/capture-ui.js. */
+    --capture-dim-idle: rgba(0, 0, 0, 0.4);
+    /* nothing selected yet: the screen is still there to look around in */
+    --capture-dim: rgba(0, 0, 0, 0.55);
+    /* around a selection */
+    --capture-wash: rgba(139, 92, 246, 0.14);
+    --capture-line: #8b5cf6;
+    --capture-halo: rgba(255, 255, 255, 0.92);
+    --capture-line-width: 2px;
+    --capture-halo-width: 1px;
+    --capture-handle: #ffffff;
+    --capture-tag: #7c3aed;
+    --capture-tag-text: #ffffff;
+    --capture-recording: #e5383b;
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
     --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
+    /* For a card in a transparent window. The window ends 20px (toast) or 10px (floating
+       tool) outside the card, and a shadow that reaches further is cut off in a straight
+       line; these end inside. */
+    --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-card-sm: 0 2px 8px rgba(0, 0, 0, 0.36);
 
     --scrollbar-thumb: rgba(var(--fg-rgb), 0.14);
     --scrollbar-thumb-hover: rgba(var(--fg-rgb), 0.26);
@@ -173,6 +233,7 @@
     --bg-base: #f7f7f9;
     --bg-raised: #ffffff;
     --bg-overlay: #ffffff;
+    --bg-glass: rgba(255, 255, 255, 0.95);
     --bg-inset: rgba(var(--fg-rgb), 0.045);
 
     --surface-hover: rgba(var(--fg-rgb), 0.045);
@@ -194,6 +255,8 @@
     --accent-text: #6d28d9;
     --accent-soft: rgba(124, 58, 237, 0.11);
     --accent-ring: rgba(124, 58, 237, 0.3);
+    --accent-solid: #7c3aed;
+    --accent-solid-hover: #6428c8;
 
     --success: #128a3e;
     --success-soft: rgba(18, 138, 62, 0.12);
@@ -202,6 +265,7 @@
     --danger: #b3261e;
     /* Already dark enough to carry white text (6.4:1), so the solid variant is the same. */
     --danger-solid: #b3261e;
+    --danger-solid-hover: #951d16;
     --danger-soft: rgba(179, 38, 30, 0.09);
     --danger-soft-strong: rgba(179, 38, 30, 0.17);
     /* The dark theme's pale gold measures 1.4:1 here — a favourited star would be blank. */
@@ -211,18 +275,28 @@
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
     --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.16);
+    --shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 4px 16px rgba(0, 0, 0, 0.2);
+    --shadow-card-sm: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.2);
 
     /* Capture chrome, light. Deliberately not the app's --bg-raised: this bar is judged
        against a screenshot, not against a window, so it stays a touch more opaque and
        carries its own edge (see --overlay-shadow — a hairline ring plus a drop heavier
        than --shadow-lg, because white-on-white has no boundary of its own). */
-    --overlay-surface: rgba(252, 252, 253, 0.94);
+    --overlay-surface: rgba(252, 252, 253, 0.97);
     --overlay-hover: rgba(0, 0, 0, 0.07);
     --overlay-active: rgba(0, 0, 0, 0.12);
     --overlay-border: rgba(0, 0, 0, 0.14);
+    --overlay-ring: rgba(0, 0, 0, 0.42);
+    --overlay-on: rgba(124, 58, 237, 0.15);
+    --overlay-on-ring: rgba(124, 58, 237, 0.55);
+    --overlay-on-text: #5b21b6;
+    --overlay-surface-solid: #fcfcfd;
     --overlay-text: #1c1c22;
-    --overlay-text-dim: rgba(0, 0, 0, 0.58);
-    --overlay-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 10px 32px rgba(0, 0, 0, 0.24);
+    --overlay-text-dim: rgba(0, 0, 0, 0.64);
+    --overlay-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 10px 32px rgba(0, 0, 0, 0.26);
+    --overlay-danger: #b3261e;
+    --overlay-warning: #7a5900;
+    --overlay-success: #0f7434;
 }
 
 /* ── Primitives shared by every window ─────────────────────────────────────── */

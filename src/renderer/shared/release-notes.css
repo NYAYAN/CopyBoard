@@ -3,7 +3,7 @@
    work without overrides here. */
 
 .rn-content {
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     line-height: 1.55;
     color: var(--text-secondary);
     overflow-wrap: anywhere;
@@ -11,7 +11,7 @@
 
 .rn-content > :first-child { margin-top: 0; }
 
-.rn-content p { margin: 6px 0; }
+.rn-content p { margin: var(--sp-3) 0; }
 
 /* Section labels ("## ✨ Yeni" → h4). The emoji is stripped by release-notes.js and
    replaced with a monochrome icon that follows the theme. */
@@ -21,16 +21,16 @@
 .rn-content h6 {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 14px 0 6px;
-    font-size: 12px;
-    font-weight: 600;
+    gap: var(--sp-3);
+    margin: var(--sp-5) 0 var(--sp-3);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
     color: var(--text-secondary);
 }
 
-.rn-content h3 { font-size: 13px; color: var(--text-primary); }
+.rn-content h3 { font-size: var(--fs-md); color: var(--text-primary); }
 .rn-content h5,
-.rn-content h6 { font-size: 11.5px; color: var(--text-tertiary); }
+.rn-content h6 { font-size: var(--fs-xs); color: var(--text-tertiary); }
 
 .rn-content [data-kind]::before {
     content: "";
@@ -51,15 +51,15 @@
 
 .rn-content ul,
 .rn-content ol {
-    margin: 4px 0 8px;
+    margin: var(--sp-2) 0 var(--sp-4);
     padding: 0;
     list-style: none;
 }
 
 .rn-content li {
     position: relative;
-    padding-left: 16px;
-    margin: 0 0 8px;
+    padding-left: var(--sp-6);
+    margin: 0 0 var(--sp-4);
 }
 
 .rn-content ul > li::before {
@@ -74,31 +74,31 @@
 }
 
 .rn-content ol { counter-reset: rn; }
-.rn-content ol > li { counter-increment: rn; padding-left: 20px; }
+.rn-content ol > li { counter-increment: rn; padding-left: var(--sp-7); }
 .rn-content ol > li::before {
     content: counter(rn) ".";
     position: absolute;
     left: 0;
     color: var(--accent-text);
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
     font-variant-numeric: tabular-nums;
 }
 
 /* "**Title.** Description": the title on its own line, the description under it. */
 .rn-content li > strong:first-child {
     display: block;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-md);
+    font-weight: var(--fw-semibold);
     line-height: 1.45;
     color: var(--text-primary);
 }
 
 .rn-content li > strong:first-child + span {
     display: block;
-    margin-top: 2px;
+    margin-top: var(--sp-1);
 }
 
-.rn-content strong { font-weight: 600; color: var(--text-primary); }
+.rn-content strong { font-weight: var(--fw-semibold); color: var(--text-primary); }
 
 .rn-content code {
     font-family: var(--font-mono);
@@ -119,31 +119,31 @@
 .rn-content hr {
     border: 0;
     border-top: 1px solid var(--border-subtle);
-    margin: 12px 0;
+    margin: var(--sp-5) 0;
 }
 
 .rn-content table {
     width: 100%;
-    margin: 8px 0 10px;
+    margin: var(--sp-4) 0 var(--sp-4);
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: var(--fs-sm);
     font-variant-numeric: tabular-nums;
 }
 
 .rn-content th,
 .rn-content td {
-    padding: 6px 8px;
+    padding: var(--sp-3) var(--sp-4);
     text-align: left;
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .rn-content th {
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
     color: var(--text-primary);
 }
 
 .rn-content blockquote {
-    margin: 8px 0;
-    padding: 2px 0 2px 10px;
+    margin: var(--sp-4) 0;
+    padding: var(--sp-1) 0 var(--sp-1) var(--sp-4);
     border-left: 2px solid var(--border-default);
 }

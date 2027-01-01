@@ -7,8 +7,12 @@ const btnOcr = document.getElementById('btn-ocr');
 const btnVideo = document.getElementById('btn-video');
 const btnScroll = document.getElementById('btn-scroll');
 const btnOpenMain = document.getElementById('btn-open-main');
+const anchor = document.getElementById('anchor');
+const stage = document.getElementById('stage');
 const historyPanel = document.getElementById('history-panel');
 const historyItemsContainer = document.getElementById('history-items');
+const undoBar = document.getElementById('undo-bar');
+const btnUndo = document.getElementById('btn-undo');
 const tabHistory = document.getElementById('tab-history');
 const tabFavorites = document.getElementById('tab-favorites');
 
@@ -19,6 +23,7 @@ const widgetSearch = document.getElementById('widget-search');
 // (see ../shared/render-utils.js and the <script> tag in widget.html). The widget's row
 // actions use exactly the 4 shared icons, so ICONS is that shared set verbatim.
 const { ICONS, matchesSearch, fold } = window.CopyBoardShared;
+const G = window.WidgetGeometry;
 
 // DISPLAY-only caps: rows and the hover tooltip clip what goes into the DOM — a copied
 // item can be hundreds of KB. Copy/search always use the full in-memory item.content.
@@ -51,7 +56,6 @@ let isOpen = false;
 let isHistoryOpen = false;
 let isDragging = false;
 let isPointerDown = false;
-let dragStartX, dragStartY;
 let collapseTimeout = null;
 let historyTimeout = null;
 let lastHistoryRequestId = 0;
@@ -63,6 +67,8 @@ let searchQuery = '';
 let currentOpacity = 1;
 let lastDragEndTime = 0;
 let scrollRaf = null;
+let layout = { side: 'right', up: false }; // ana sürecin son bildirdiği düzen
+let view = G.view(layout, window);         // onun bu sayfadaki karşılığı
 
 // Opacity event listeners for main button
 mainBtn.addEventListener('mouseenter', () => {
@@ -75,25 +81,11 @@ mainBtn.addEventListener('mouseleave', () => {
     }
 });
 
-// --- Circular hit-test ---
-// Only the visible round button is interactive. The square corners around the
-// circle — and everything just outside the disc — stay click-through, so a click
-// there falls to the app underneath instead of triggering the widget.
-//
-// HIT_MARGIN is extra radius (px) added around a button's visible edge when deciding
-// "on the button" (capture) vs "click-through". 0 = the capture area matches the
-// visible circle exactly; a positive value creates an invisible ring around the
-// button that also swallows clicks meant for the app behind it.
-const HIT_MARGIN = 0;
-
-function isOverMainButton(clientX, clientY, margin = HIT_MARGIN) {
-    const rect = mainBtn.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const radius = rect.width / 2 + margin;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
-    return dx * dx + dy * dy <= radius * radius;
+// Only the visible round button is interactive: a click in the square corners around it
+// belongs to the app underneath. A little slack, because the disc grows on hover.
+function isOverMainButton(e) {
+    const { gx, gy } = G.fromCenter(view, e);
+    return Math.hypot(gx, gy) <= G.BUTTON_R * view.scale * 1.1;
 }
 
 // --- Tıklama geçirgenliği: karar Rust'ta, geometri burada -------------------
@@ -109,79 +101,60 @@ function isOverMainButton(clientX, clientY, margin = HIT_MARGIN) {
 // açık panel dikdörtgeni); imleci ana süreç yokluyor ve geçirgenliği o açıp kapatıyor.
 // Kullanıcıya görünen davranış birebir aynı.
 
-// Yüzeyleri topla. Koordinatlar CSS pikseli (client) — ana süreç zoom'u hesaba katıyor.
+// Öğenin sahnedeki yeri. getBoundingClientRect değil: `zoom` altında ne döndürdüğü motora
+// göre değişiyor, süren bir geçişin ara hâlini de veriyor.
+function stageRect(el) {
+    let x = 0, y = 0;
+    for (let n = el; n && n !== stage; n = n.offsetParent) {
+        x += n.offsetLeft + (n === el ? 0 : n.clientLeft);
+        y += n.offsetTop + (n === el ? 0 : n.clientTop);
+    }
+    if (el.classList.contains('history-item')) y -= historyItemsContainer.scrollTop;
+    return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+}
+
 function collectHitAreas() {
     // Sürükleme/basılı tutma sırasında TÜM pencere yakalasın ki hareket kaybolmasın.
     if (isDragging || isPointerDown) return [{ kind: 'everything' }];
+    // İçerik gizliyken (düzen geçişi) görünmeyen bir düğme tıklamayı yemesin.
+    if (document.body.matches('.layout-pending, .relayout')) return [];
 
-    const areas = [];
-    if (isHistoryOpen) {
-        const p = historyPanel.getBoundingClientRect();
-        if (p.width > 0 && p.height > 0) {
-            areas.push({ kind: 'rect', x: p.left, y: p.top, w: p.width, h: p.height });
-        }
-    }
-    const m = mainBtn.getBoundingClientRect();
-    if (m.width > 0) {
-        areas.push({
-            kind: 'circle',
-            cx: m.left + m.width / 2,
-            cy: m.top + m.height / 2,
-            r: m.width / 2 + HIT_MARGIN,
-        });
-    }
+    const areas = [G.area(view, stageRect(mainBtn), true)];
+    if (isHistoryOpen) areas.push(G.area(view, stageRect(historyPanel)));
     if (isOpen) {
-        for (const b of menu.querySelectorAll('.menu-item')) {
-            const r = b.getBoundingClientRect();
-            if (r.width <= 0) continue;
-            areas.push({
-                kind: 'circle',
-                cx: r.left + r.width / 2,
-                cy: r.top + r.height / 2,
-                r: r.width / 2 + HIT_MARGIN,
-            });
-        }
+        for (const b of menu.querySelectorAll('.menu-item')) areas.push(G.area(view, stageRect(b), true));
     }
     return areas;
 }
 
-// Bildirimi bir sonraki kareye erteler: `widgetAction('expand')` pencereyi ASENKRON
-// büyütüyor, hemen ölçmek eski dikdörtgenleri gönderirdi.
+// Tıklanabilir yüzeyi değiştiren her şey bunu çağırıyor; aynı karedekiler tek bildirim.
 let reportPending = false;
 function reportHitAreas() {
     if (reportPending) return;
     reportPending = true;
     requestAnimationFrame(() => {
         reportPending = false;
-        window.api.setHitAreas(collectHitAreas());
+        window.api.setHitAreas(collectHitAreas(), { dpr: layout.dpr });
     });
 }
-
-// Eylem/zaman aşımı işleyicilerinin kullandığı ad — artık geometri bildirimi.
-function updateMouseEvents() { reportHitAreas(); }
-updateMouseEvents();
-
-// Yerleşim değiştiğinde (pencere büyüdü/küçüldü) geometri de değişiyor.
-window.addEventListener('resize', reportHitAreas);
-// Yüzey üzerindeyken hareket, açılan/kapanan alt öğelerin geometrisini değiştirebiliyor.
-document.addEventListener('mousemove', reportHitAreas, { passive: true });
 
 // --- Tooltip ---
 const tooltip = document.createElement('div');
 tooltip.className = 'history-tooltip';
-document.body.appendChild(tooltip);
+stage.appendChild(tooltip);
 let tooltipTimeout = null;
 
-function showTooltip(text, rect) {
+function showTooltip(text, row) {
     clearTimeout(tooltipTimeout);
+    const rect = stageRect(row);
     tooltip.textContent = text;
-    tooltip.style.left = `${rect.left}px`;
-    const above = rect.top - 10 - 190;
+    tooltip.style.left = `${rect.x}px`;
+    const above = rect.y - 10 - 190;
     if (above > 0) {
-        tooltip.style.top = `${rect.top - 10}px`;
+        tooltip.style.top = `${rect.y - 10}px`;
         tooltip.style.transform = 'translateY(-100%)';
     } else {
-        tooltip.style.top = `${rect.bottom + 10}px`;
+        tooltip.style.top = `${rect.y + rect.h + 10}px`;
         tooltip.style.transform = 'translateY(0)';
     }
     tooltip.classList.add('visible');
@@ -199,22 +172,22 @@ function hideTooltip() {
 // An in-page element lives inside the widget's own window and stays visible.
 const btnTooltip = document.createElement('div');
 btnTooltip.className = 'btn-tooltip';
-document.body.appendChild(btnTooltip);
+stage.appendChild(btnTooltip);
 let btnTooltipTimeout = null;
 
 function positionBtnTooltip(btn) {
-    const rect = btn.getBoundingClientRect();
-    const gap = 10, margin = 6;
+    const rect = stageRect(btn);
+    const gap = 12, margin = 6;
     const w = btnTooltip.offsetWidth, h = btnTooltip.offsetHeight;
 
     // The button column hugs the widget's outer edge — there are only ~13px beyond it —
     // so the label points inward, and which way that is flips with the widget's side.
     const toRight = document.body.classList.contains('left-side');
-    let left = toRight ? rect.right + gap : rect.left - gap - w;
-    left = Math.max(margin, Math.min(left, window.innerWidth - w - margin));
+    let left = toRight ? rect.x + rect.w + gap : rect.x - gap - w;
+    left = Math.max(margin, Math.min(left, G.STAGE_W - w - margin));
 
-    let top = rect.top + rect.height / 2 - h / 2;
-    top = Math.max(margin, Math.min(top, window.innerHeight - h - margin));
+    let top = rect.y + rect.h / 2 - h / 2;
+    top = Math.max(margin, Math.min(top, G.STAGE_H - h - margin));
 
     btnTooltip.style.left = `${left}px`;
     btnTooltip.style.top = `${top}px`;
@@ -241,17 +214,12 @@ document.querySelectorAll('.menu-item').forEach(btn => {
     btn.addEventListener('click', hideBtnTooltip);
 });
 
-historyItemsContainer.addEventListener('scroll', hideTooltip, { passive: true });
-
 // --- Virtual Scroll ---
-// Must equal the fixed .history-item height in widget.css — the virtual list
-// positions rows purely by arithmetic on this constant.
-const ITEM_HEIGHT = 38;
+const ITEM_HEIGHT = G.ROW;
 const BUFFER = 4;
 
-function renderVirtualList(items) {
+function renderVirtualList(items, scrollTop) {
     const containerHeight = historyItemsContainer.clientHeight || 340;
-    const scrollTop = historyItemsContainer.scrollTop;
 
     const visibleStart = Math.max(0, Math.floor(scrollTop / ITEM_HEIGHT) - BUFFER);
     const visibleEnd = Math.min(items.length, Math.ceil((scrollTop + containerHeight) / ITEM_HEIGHT) + BUFFER);
@@ -314,15 +282,14 @@ function renderVirtualList(items) {
         const starBtn = document.createElement('button');
         starBtn.className = 'action-btn star-btn' + (isFav ? ' active' : '');
         starBtn.innerHTML = isFav ? ICONS.starFilled : ICONS.starOutline;
-        starBtn.title = isInFavoritesTab ? t('Favorilerden Çıkar') : (isFav ? 'Zaten Favorilerde' : t('Favorilere Ekle'));
+        starBtn.title = isInFavoritesTab ? t('Favorilerden Çıkar') : (isFav ? t('Zaten Favorilerde') : t('Favorilere Ekle'));
         starBtn.setAttribute('aria-label', starBtn.title);
         starBtn.onclick = (e) => {
             e.stopPropagation();
             hideTooltip();
             if (isInFavoritesTab) {
                 window.api.removeFromFavorites(item.id);
-                allFavoriteItems = allFavoriteItems.filter(f => f.id !== item.id);
-                renderHistory(allHistoryItems, allFavoriteItems);
+                renderHistory(allHistoryItems, allFavoriteItems.filter(f => f.id !== item.id));
             } else if (!favoritedContents.has(item.content)) {
                 // Add and let the main-process broadcast refresh the list with the REAL id.
                 // (Previously inserted a fake '_local_'+Date.now() id that couldn't be removed
@@ -358,8 +325,8 @@ function renderVirtualList(items) {
                 e.stopPropagation();
                 hideTooltip();
                 window.api.deleteHistoryItem(item.id);
-                allHistoryItems = allHistoryItems.filter(h => h.id !== item.id);
-                renderHistory(allHistoryItems, allFavoriteItems);
+                offerUndo({ item, ...G.neighbours(allHistoryItems, item.id) });
+                renderHistory(allHistoryItems.filter(h => h.id !== item.id), allFavoriteItems);
             };
             actions.appendChild(deleteBtn);
         }
@@ -374,7 +341,7 @@ function renderVirtualList(items) {
 
         div.addEventListener('mouseenter', () => {
             tooltipTimeout = setTimeout(() => {
-                showTooltip(C.clip(item.content, TOOLTIP_CHARS), div.getBoundingClientRect());
+                showTooltip(C.clip(item.content, TOOLTIP_CHARS), div);
             }, TOOLTIP_DELAY_MS);
         });
         div.addEventListener('mouseleave', () => {
@@ -393,7 +360,11 @@ function renderVirtualList(items) {
     }
 }
 
-function renderHistory(history, favorites) {
+let shownItems = []; // ekrandaki liste: sekmeye ve aramaya göre süzülmüş
+
+// `fromTop`: yeni bir liste (açılış, sekme, arama). Yoksa aynı liste yenileniyor ve görünen
+// satırlar yerinde kalıyor.
+function renderHistory(history, favorites, fromTop = false) {
     allHistoryItems = history || [];
     allFavoriteItems = favorites || [];
     favoritedContentsSet = new Set(allFavoriteItems.map(f => f.content));
@@ -408,7 +379,12 @@ function renderHistory(history, favorites) {
         displayItems = displayItems.filter(item => matchesSearch(item, q));
     }
 
-    historyItemsContainer.scrollTop = 0;
+    let top = fromTop ? 0 : G.keepScroll(shownItems, displayItems, historyItemsContainer.scrollTop);
+    if (restoredId && displayItems.some(item => item.id === restoredId)) {
+        top = G.showRow(displayItems, restoredId, top, historyItemsContainer.clientHeight - UNDO_BAR_H);
+        restoredId = null;
+    }
+    shownItems = displayItems;
     hideTooltip();
 
     // Cancel any pending scroll render from a previous list
@@ -427,31 +403,70 @@ function renderHistory(history, favorites) {
         return;
     }
 
-    historyItemsContainer.onscroll = () => {
-        hideTooltip();
-        // Throttle re-renders to one per animation frame to avoid scroll jank
-        if (scrollRaf) return;
-        scrollRaf = requestAnimationFrame(() => {
-            scrollRaf = null;
-            renderVirtualList(displayItems);
-        });
-    };
-
-    renderVirtualList(displayItems);
+    renderVirtualList(displayItems, top);
+    historyItemsContainer.scrollTop = top;
 }
+
+historyItemsContainer.addEventListener('scroll', () => {
+    hideTooltip();
+    // Throttle re-renders to one per animation frame to avoid scroll jank
+    if (scrollRaf || shownItems.length === 0) return;
+    scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = null;
+        renderVirtualList(shownItems, historyItemsContainer.scrollTop);
+    });
+}, { passive: true });
+
+// --- Silmeyi geri alma ---
+const UNDO_MS = 6000;
+const UNDO_BAR_H = 46; // çubuk ve altındaki pay
+let deleted = [];      // son silinen sonda; { item, above, below }
+let restoredId = null; // geri istenen kayıt: liste gelince görünür olsun
+let undoTimer = null;
+
+function offerUndo(entry) {
+    if (!window.api.restoreHistoryItem) return;
+    deleted.push(entry);
+    undoBar.hidden = false;
+    armUndoTimer();
+}
+
+function dropUndo() {
+    clearTimeout(undoTimer);
+    deleted = [];
+    undoBar.hidden = true;
+}
+
+function armUndoTimer() {
+    clearTimeout(undoTimer);
+    // İmleç üstündeyken kaybolmasın: basılan yer, altından çıkan satır olurdu.
+    if (!undoBar.matches(':hover')) undoTimer = setTimeout(dropUndo, UNDO_MS);
+}
+
+undoBar.addEventListener('mouseenter', () => clearTimeout(undoTimer));
+undoBar.addEventListener('mouseleave', () => { if (deleted.length) armUndoTimer(); });
+
+// Sondan başa: her kaydın komşuları, silindiği andaki komşuları.
+btnUndo.addEventListener('click', () => {
+    const last = deleted.pop();
+    if (!last) return;
+    restoredId = last.item.id;
+    window.api.restoreHistoryItem(last.item, last.above, last.below);
+    if (deleted.length === 0) dropUndo();
+});
 
 async function loadHistory() {
     const requestId = ++lastHistoryRequestId;
     const data = await window.api.getHistory();
     if (requestId === lastHistoryRequestId) {
-        renderHistory(data.history || [], data.favorites || []);
+        renderHistory(data.history || [], data.favorites || [], true);
     }
 }
 
 // --- Search ---
 widgetSearch.addEventListener('input', (e) => {
     searchQuery = e.target.value.trim();
-    renderHistory(allHistoryItems, allFavoriteItems);
+    renderHistory(allHistoryItems, allFavoriteItems, true);
 });
 
 // --- Tab Switching ---
@@ -460,7 +475,7 @@ tabHistory.addEventListener('click', () => {
     activeTab = 'history';
     tabHistory.classList.add('active');
     tabFavorites.classList.remove('active');
-    renderHistory(allHistoryItems, allFavoriteItems);
+    renderHistory(allHistoryItems, allFavoriteItems, true);
 });
 
 tabFavorites.addEventListener('click', () => {
@@ -468,13 +483,12 @@ tabFavorites.addEventListener('click', () => {
     activeTab = 'favorites';
     tabFavorites.classList.add('active');
     tabHistory.classList.remove('active');
-    renderHistory(allHistoryItems, allFavoriteItems);
+    renderHistory(allHistoryItems, allFavoriteItems, true);
 });
 
 // --- Menu Toggle ---
 mainBtn.addEventListener('click', (e) => {
-    // Ignore clicks landing on the square corners outside the round button
-    if (!isOverMainButton(e.clientX, e.clientY)) return;
+    if (!isOverMainButton(e)) return;
     if (isDragging || (Date.now() - lastDragEndTime < 200)) return;
     if (collapseTimeout) { clearTimeout(collapseTimeout); collapseTimeout = null; }
 
@@ -484,11 +498,16 @@ mainBtn.addEventListener('click', (e) => {
         mainBtn.classList.add('active');
         mainBtn.style.opacity = '1';
         window.api.widgetAction('expand');
-        updateMouseEvents();
+        reportHitAreas();
     } else {
         closeAll();
+        giveFocusBack();
     }
 });
+
+// Widget'a tıklamak klavyeyi ona geçiriyor. Kullanıcının işi bitince yazdığı pencereye
+// dönsün; başka yere tıkladıysa (`blur`) zaten oradadır.
+function giveFocusBack() { window.api.widgetAction('focus-back'); }
 
 function closeAll() {
     if (collapseTimeout) clearTimeout(collapseTimeout);
@@ -501,6 +520,8 @@ function closeAll() {
     historyPanel.classList.remove('open');
     hideTooltip();
     hideBtnTooltip();
+    dropUndo();
+    reportHitAreas();
 
     // Reset search
     searchQuery = '';
@@ -513,87 +534,76 @@ function closeAll() {
     collapseTimeout = setTimeout(() => {
         window.api.widgetAction('collapse');
         collapseTimeout = null;
-        updateMouseEvents();
     }, 300);
 }
 
 // --- Drag ---
-// Her sürüklemenin kimliği. Bırakınca son delta ve 'drag-end' arka arkaya gidiyor ve
-// ana süreçte SIRASIZ işlenebiliyor; kimlik, bitmiş bir sürüklemenin geç gelen deltasını
-// ayıklamaya yarıyor (bkz. windows/widget.rs FINISHED_DRAG). Zaman damgası: sürüklemeler
-// ardışık olduğu için benzersiz, webview yeniden yüklendiğinde de çakışmıyor — bir sayaç
-// sıfırlanır ve eski kimliklerle çakışırdı.
-mainBtn.addEventListener('pointerdown', (e) => {
-    const dragId = Date.now();
+// Sayfa yalnız sürüklemeyi ve düğmenin NERESİNDEN tutulduğunu bildiriyor; yeri ana süreç
+// imleçten hesaplıyor.
+//
+// `id`: son 'drag' ile 'drag-end' ana süreçte SIRASIZ işlenebiliyor; kimlik, bitmiş bir
+// sürüklemenin geç gelen isteğini ayıklamaya yarıyor (bkz. windows/widget.rs FINISHED_DRAG).
+// Zaman damgası: webview yeniden yüklenince sayaç gibi sıfırlanıp eskileriyle çakışmıyor.
+mainBtn.addEventListener('pointerdown', (down) => {
+    if (down.button !== 0) return;
+    const drag = { id: Date.now(), ...G.fromCenter(view, down) };
+    let frame = null;
     isPointerDown = true;
     isDragging = false;
-    dragStartX = e.screenX;
-    dragStartY = e.screenY;
-
-    let dragAnimFrame = null;
-    let accumulatedDeltaX = 0;
-    let accumulatedDeltaY = 0;
+    reportHitAreas();
 
     // Capture pointer so we don't lose drag if mouse moves out of window
-    mainBtn.setPointerCapture(e.pointerId);
+    mainBtn.setPointerCapture(down.pointerId);
 
-    const onPointerMove = (moveEvent) => {
-        lastMouseX = moveEvent.clientX; lastMouseY = moveEvent.clientY; haveMousePos = true;
-        const deltaX = moveEvent.screenX - dragStartX;
-        const deltaY = moveEvent.screenY - dragStartY;
-        if (!isDragging && (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3)) {
+    const send = () => {
+        frame = null;
+        window.api.widgetAction('drag', drag);
+    };
+
+    const onMove = (e) => {
+        // Bırakma haberi kaybolduysa (pencere basılıyken gizlendi) düğmeye yapışma.
+        if (!(e.buttons & 1)) return onEnd();
+        const moved = Math.max(Math.abs(e.clientX - down.clientX), Math.abs(e.clientY - down.clientY));
+        if (!isDragging && moved > 3) {
             isDragging = true;
             // Açık panelle sürüklenmesin: pencere sürüklenirken kapalı boyda tutuluyor ve
             // açık bir menü kırpılırdı. Bırakınca zaten kapatılıyordu.
             if (isOpen || isHistoryOpen) closeAll();
         }
-
-        if (isDragging) {
-            accumulatedDeltaX += deltaX;
-            accumulatedDeltaY += deltaY;
-            dragStartX = moveEvent.screenX;
-            dragStartY = moveEvent.screenY;
-
-            if (!dragAnimFrame) {
-                dragAnimFrame = requestAnimationFrame(() => {
-                    if (accumulatedDeltaX !== 0 || accumulatedDeltaY !== 0) {
-                        window.api.widgetAction('drag', { x: accumulatedDeltaX, y: accumulatedDeltaY, id: dragId });
-                        accumulatedDeltaX = 0;
-                        accumulatedDeltaY = 0;
-                    }
-                    dragAnimFrame = null;
-                });
-            }
-        }
+        if (isDragging && frame === null) frame = requestAnimationFrame(send);
     };
 
-    const onPointerUp = (upEvent) => {
+    const onEnd = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
         isPointerDown = false;
-        mainBtn.releasePointerCapture(upEvent.pointerId);
-        mainBtn.removeEventListener('pointermove', onPointerMove);
-        mainBtn.removeEventListener('pointerup', onPointerUp);
-
-        if (dragAnimFrame) {
-            cancelAnimationFrame(dragAnimFrame);
-            dragAnimFrame = null;
+        if (frame !== null) {
+            cancelAnimationFrame(frame);
+            if (isDragging) send();
         }
-
         if (isDragging) {
-            // Apply any remaining delta before ending drag
-            if (accumulatedDeltaX !== 0 || accumulatedDeltaY !== 0) {
-                window.api.widgetAction('drag', { x: accumulatedDeltaX, y: accumulatedDeltaY, id: dragId });
-            }
-            window.api.widgetAction('drag-end', { id: dragId });
+            window.api.widgetAction('drag-end', drag);
             lastDragEndTime = Date.now();
             isDragging = false;
             // IMPORTANT: Reset renderer state so the panel doesn't think it's still open
             closeAll();
+            giveFocusBack();
         }
-        updateMouseEvents();
+        reportHitAreas();
     };
 
-    mainBtn.addEventListener('pointermove', onPointerMove);
-    mainBtn.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+});
+
+// Tarayıcının kendi menüsü (Yenile, Farklı kaydet…) bu pencerede işe yaramıyor. Yazı
+// kutusunda kes/kopyala/yapıştır için duruyor.
+window.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('input')) return;
+    e.preventDefault();
+    if (!isOpen && !isHistoryOpen) giveFocusBack();
 });
 
 // --- Panel Toggle ---
@@ -601,6 +611,7 @@ btnSnippet.addEventListener('click', async () => {
     if (historyTimeout) { clearTimeout(historyTimeout); historyTimeout = null; }
 
     isHistoryOpen = !isHistoryOpen;
+    reportHitAreas();
     if (isHistoryOpen) {
         mainBtn.style.opacity = '1';
         window.api.widgetAction('expand-history');
@@ -609,11 +620,9 @@ btnSnippet.addEventListener('click', async () => {
     } else {
         historyPanel.classList.remove('open');
         hideTooltip();
+        dropUndo();
         historyTimeout = setTimeout(() => {
-            if (!isHistoryOpen) {
-                window.api.widgetAction('collapse-history');
-                updateMouseEvents();
-            }
+            if (!isHistoryOpen) window.api.widgetAction('collapse-history');
             historyTimeout = null;
         }, 300);
     }
@@ -632,9 +641,8 @@ window.addEventListener('blur', () => { if (isOpen) closeAll(); });
 
 window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-        if (isOpen || isHistoryOpen) {
-            closeAll();
-        }
+        if (isOpen || isHistoryOpen) closeAll();
+        giveFocusBack();
     }
 });
 
@@ -644,30 +652,42 @@ window.api.onUpdateHistory((data) => {
     }
 });
 
-// --- Düzen: taraf (sol/sağ) + yön (yukarı/aşağı) ---
+// --- Düzen: taraf (sol/sağ), yön (yukarı/aşağı), düğmenin yeri ve boyutu ---
 //
-// ⚠ Sınıf değişince düğme pencerenin ÖBÜR yanına (ya da dibine) geçiyor, yani tıklanabilir
-// yüzeyin geometrisi değişiyor — ve bunu kimse ana sürece söylemiyordu. İsabet alanları
-// yalnız 'resize' ve 'mousemove'da yeniden bildiriliyordu; pencere geçirgenken mousemove
-// HİÇ gelmiyor (bkz. windows/hit_test.rs), taşınma da boyutu değiştirmediği için resize
-// tetiklenmiyor. Sonuç: tıklanabilir daire eski yerde kalıyor, düğme görünen yerinde
-// tıklanamıyor ve bu kendiliğinden düzelmiyordu. Ölçüldü (2026-09-24): açılışta taraf
-// kayıtlıdan farklı hesaplandığında widget penceresi WS_EX_TRANSPARENT'ta takılı kaldı.
-function applyLayoutClasses(side, isUp) {
-    document.body.classList.toggle('left-side', side === 'left');
-    document.body.classList.toggle('up-side', !!isUp);
+// Boyut ayarı değişince ana süreç pencereye dokunmuyor; yuvarlağın yeni yeri ve ölçeği
+// geliyor, ikisi aynı karede uygulanıyor. Pencerenin sol ya da üst kenarı oynasaydı düğme
+// titrerdi: webview içeriği o köşeye bağlı ve yeni yere birkaç kare GEÇ çiziliyor.
+//
+// ⚠ Düzen değişince tıklanabilir yüzey de yer değiştiriyor. Bildirilmezse düğme görünen
+// yerinde tıklanamıyor ve kendiliğinden düzelmiyor: pencere geçirgenken mousemove gelmiyor.
+function applyLayout(next = layout) {
+    layout = next;
+    view = G.view(layout, window);
+    document.body.classList.toggle('left-side', view.side === 'left');
+    document.body.classList.toggle('up-side', !!view.up);
+    if (layout.scale) {
+        anchor.style.left = `${view.ax * view.k}px`;
+        anchor.style.top = `${view.ay * view.k}px`;
+        stage.style.zoom = view.scale * view.k;
+    }
     reportHitAreas();
 }
+applyLayout();
+window.addEventListener('resize', () => applyLayout());
+
+// Ekranın ölçeği değişince sayfanın boyu aynı kalabiliyor, o zaman `resize` gelmiyor.
+(function watchPixelRatio() {
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => {
+        applyLayout();
+        watchPixelRatio();
+    }, { once: true });
+})();
 
 // Electron ana süreci taraf ve yönü ayrı olaylarla yolluyor.
-window.api.onWidgetSide((side) => {
-    applyLayoutClasses(side, document.body.classList.contains('up-side'));
-});
-window.api.onWidgetDirection((isUp) => {
-    applyLayoutClasses(document.body.classList.contains('left-side') ? 'left' : 'right', isUp);
-});
+window.api.onWidgetSide((side) => applyLayout({ ...layout, side }));
+window.api.onWidgetDirection((up) => applyLayout({ ...layout, up }));
 
-// Tauri: ikisi tek olayda ('widget-layout') ve ŞEKİL DEĞİŞİMİ bu sayfanın onayını bekliyor.
+// Tauri: hepsi tek olayda ('widget-layout') ve ŞEKİL DEĞİŞİMİ bu sayfanın onayını bekliyor.
 //
 // Pencerenin şekli düzene bağlı: yukarı modda pencere düğmenin üstüne doğru uzun (paneller
 // orada açılıyor), aşağı modda düğmeden başlıyor; taraf da pencerenin düğmenin hangi yanına
@@ -697,6 +717,7 @@ function revealLayout() {
     layoutRevealTimer = null;
     cancelLayoutResizeWait();
     document.body.classList.remove('layout-pending', 'relayout');
+    reportHitAreas();
 }
 
 function armLayoutRevealFallback(ms) {
@@ -707,7 +728,7 @@ function armLayoutRevealFallback(ms) {
 // Görünüm alanı `h` boyuna ulaşınca (webview yeni şekle çiziyor) bir kare daha bekleyip aç.
 // Yalnız taraf değiştiyse boy zaten aynı: taşınma ana süreçte bu olaydan ÖNCE yapıldı.
 function revealWhenSized(h) {
-    const sized = () => !(h > 0) || Math.abs(window.innerHeight - h) < 2;
+    const sized = () => !(h > 0) || Math.abs(window.innerHeight / view.k - h) < 2;
     cancelLayoutResizeWait();
     if (sized()) {
         requestAnimationFrame(revealLayout);
@@ -724,12 +745,12 @@ function revealWhenSized(h) {
 
 if (window.api.onWidgetLayout) {
     armLayoutRevealFallback(STARTUP_REVEAL_FALLBACK_MS); // ilk düzen hiç gelmezse de görünür ol
-    window.api.onWidgetLayout(({ side, up, relayout, h }) => {
-        if (relayout) {
+    window.api.onWidgetLayout((next) => {
+        if (next.relayout) {
             // Önceki bir geçişin boy beklemesi bu gizlemeyi erken açmasın.
             cancelLayoutResizeWait();
             document.body.classList.add('relayout');
-            applyLayoutClasses(side, up);
+            applyLayout(next);
             armLayoutRevealFallback(RELAYOUT_REVEAL_FALLBACK_MS);
             // İki kare: ilki gizli kareyi çiziyor, ikincisi onun ekrana çıktığını garanti
             // ediyor. Pencere bundan ÖNCE şekil değiştirirse eski içerik yeni yerde görünür.
@@ -745,26 +766,37 @@ if (window.api.onWidgetLayout) {
             setTimeout(ack, 150); // pencere gizliyken rAF durur; yine de ilerlesin
             return;
         }
-        applyLayoutClasses(side, up);
+        applyLayout(next);
         if (document.body.classList.contains('relayout')) {
-            revealWhenSized(h);
+            revealWhenSized(next.h);
         } else if (document.body.classList.contains('layout-pending')) {
             requestAnimationFrame(revealLayout);
         }
     });
 } else {
     // Electron: düzen olayı yok, beklenecek bir şey yok.
-    document.body.classList.remove('layout-pending');
+    revealLayout();
 }
 
 // Update widget appearance
+// The chosen colour, and what follows from it. White on the pale half of the presets is
+// 1.9 to 2.8:1, under the 3:1 an icon needs, so there the icon is dark.
+function applyColor(color) {
+    const root = document.documentElement.style;
+    root.setProperty('--primary', color);
+    const hex = /^#([0-9a-f]{6})$/i.exec(color);
+    if (!hex) return;
+    const rgb = [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16));
+    const [r, g, b] = rgb.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    const white = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+    root.setProperty('--primary-rgb', rgb.join(', '));
+    root.setProperty('--on-primary', white < 3 ? '#18181b' : '#fff');
+}
+
 window.api.onWidgetConfig((config) => {
-    if (config.color) {
-        document.documentElement.style.setProperty('--primary', config.color);
-    }
+    if (config.color) applyColor(config.color);
 
     const mainBtn = document.getElementById('widget-main');
-    const mainIcon = mainBtn.querySelector('svg');
 
     // Opacity formatting
     const opacityValue = config.opacity !== undefined ? config.opacity : 100;
@@ -780,20 +812,5 @@ window.api.onWidgetConfig((config) => {
         mainBtn.style.opacity = '1';
     }
 
-    if (config.transparent) {
-        mainBtn.style.background = 'transparent';
-        mainBtn.style.boxShadow = 'none';
-        mainBtn.style.backdropFilter = 'none';
-        mainBtn.style.webkitBackdropFilter = 'none';
-        mainIcon.style.color = config.color || 'var(--primary)';
-        // Set the border color to match the selected icon color
-        mainBtn.style.borderColor = config.color || 'var(--primary)';
-    } else {
-        mainBtn.style.background = '';
-        mainBtn.style.boxShadow = '';
-        mainBtn.style.backdropFilter = '';
-        mainBtn.style.webkitBackdropFilter = '';
-        mainIcon.style.color = '';
-        mainBtn.style.borderColor = '';
-    }
+    mainBtn.classList.toggle('see-through', !!config.transparent);
 });

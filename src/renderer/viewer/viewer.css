@@ -13,11 +13,11 @@
     --image-edge: none;
     --pos-chip-bg: var(--accent-soft);
     --pos-chip-text: var(--accent-text);
-    /* Floating chrome that sits OVER the image (nav arrows, crop bar, text box): its own
-       surface, not the panel — it has to read against any screenshot. */
-    --float-bg: color-mix(in srgb, var(--bg-overlay) 86%, transparent);
-    --float-bg-hover: var(--bg-overlay);
-    --float-text: var(--text-primary);
+    /* Floating chrome that sits OVER the image (nav arrows, crop bar): the capture
+       overlays' surface, not the panel — it has to read against any screenshot. */
+    --float-bg: var(--overlay-surface);
+    --float-bg-hover: var(--overlay-surface-solid);
+    --float-text: var(--overlay-text);
 }
 
 :root[data-theme="light"] {
@@ -44,8 +44,14 @@ body {
     background: var(--bg-base);
     color: var(--text-primary);
     font-family: var(--font-ui);
-    display: flex;
-    flex-direction: column;
+    /* The tools stand beside everything that is under the title row; while comparing they are
+       gone, and their column with them. */
+    display: grid;
+    grid-template:
+        "title title" 44px
+        "rail stage" minmax(0, 1fr)
+        "rail compare" auto
+        "rail foot" 64px / auto minmax(0, 1fr);
     overflow: hidden;
     /* Maximizing hands a frameless window its resize border as OVERHANG: the window rect
        runs past the work area on every side, which puts the toolbar's top row, the close
@@ -57,21 +63,21 @@ body {
 
 /* Title row doubles as the drag region for the frameless window. */
 .toolbar {
-    flex: 0 0 44px;
+    grid-area: title;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 0 10px 0 14px;
+    padding: 0 8px 0 var(--sp-5);
     background: var(--bg-raised);
-    border-bottom: 1px solid rgba(var(--fg-rgb), 0.08);
+    border-bottom: 1px solid var(--border-subtle);
     -webkit-app-region: drag;
 }
 
 .title {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--sp-3);
     min-width: 0;
     font-size: var(--fs-xs);
     color: var(--text-secondary);
@@ -82,15 +88,15 @@ body {
 /* Dimensions / weight / position read as values, so they get a chip each. */
 .ti-chip {
     flex: 0 0 auto;
-    padding: 2px 7px;
-    border-radius: var(--r-xs);
-    background: rgba(var(--fg-rgb), 0.08);
+    padding: 3px 7px;
+    border-radius: var(--r-sm);
+    background: var(--surface-active);
     color: var(--text-primary);
     font-variant-numeric: tabular-nums;
 }
 
 .ti-dim {
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
 }
 
 .ti-pos {
@@ -104,71 +110,163 @@ body {
     text-overflow: ellipsis;
 }
 
-/* Narrow windows: drop the softest information first so the chips always survive. */
-@media (max-width: 720px) {
-    .ti-time {
-        display: none;
-    }
-}
-
-@media (max-width: 560px) {
-    .ti-pos {
-        display: none;
-    }
-}
-
 .toolbar-actions {
+    flex: none;
     display: flex;
-    gap: 6px;
+    align-items: center;
+    gap: var(--sp-1);
     -webkit-app-region: no-drag;
 }
 
+/* A row of a dozen buttons: they get a surface when the pointer is on them. At rest only
+   Copy has one — it is what the window is opened for. */
 .tb-btn {
     display: flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: var(--sp-3);
+    flex: none;
+    height: 28px;
     border: none;
-    background: rgba(var(--fg-rgb), 0.08);
-    color: var(--text-primary);
-    font-size: var(--fs-xs);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
     font-family: inherit;
-    padding: 6px 10px;
-    border-radius: var(--r-sm);
+    white-space: nowrap;
+    padding: 0 9px;
+    border-radius: var(--r-md);
     cursor: pointer;
-    transition: background 0.15s ease;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
 }
 
 .tb-btn:hover {
-    background: rgba(var(--fg-rgb), 0.16);
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+.tb-btn:focus-visible,
+.cmp-drop:focus-visible,
+.pick-no:focus-visible,
+.nav-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
 }
 
 .tb-btn.close:hover,
+.tb-btn.danger,
 .tb-btn.danger:hover {
     /* The solid danger token, not --danger: white on the text-tuned red measures 3.4:1,
-       under the 4.5:1 that an 11px label needs. */
+       under the 4.5:1 that a label this small needs. */
     background: var(--danger-solid);
     /* On red, always white: inheriting the theme text colour put dark grey on the
        danger button in light mode. */
     color: #fff;
 }
 
-.tb-btn.active {
-    background: var(--accent);
+/* The one dangerous button outside the menu is the answer to "delete it?". */
+.tb-btn.danger:hover {
+    background: var(--danger-solid-hover);
+}
+
+/* Cropping is on: tinted like a drawing tool in hand. */
+.tb-btn.active,
+.tb-btn.active:hover {
+    background: var(--overlay-on);
+    box-shadow: inset 0 0 0 1px var(--overlay-on-ring);
+    color: var(--overlay-on-text);
+}
+
+.tb-btn.primary {
+    margin: 0 var(--sp-1);
+    padding: 0 var(--sp-5) 0 10px;
+    background: var(--accent-solid);
     /* On the accent, not on the surface: the label must not inherit the theme text
        colour, which is dark in light mode and unreadable on purple. */
+    color: var(--text-on-accent);
+}
+
+/* Hover DEEPENS the accent rather than lightening it: white labels on a lighter purple
+   drop to 3.7:1. */
+.tb-btn.primary:hover {
+    background: var(--accent-solid-hover);
+    color: var(--text-on-accent);
+}
+
+.tb-btn svg,
+.drop-item svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+}
+
+/* A file is as good an end as the clipboard, just a rarer one. */
+.tb-btn.save {
+    color: var(--text-primary);
+}
+
+/* Between what is done to the picture and what is taken away from it. */
+.tb-line {
+    flex: none;
+    width: 1px;
+    height: 16px;
+    margin: 0 var(--sp-3);
+    background: var(--border-default);
+}
+
+/* "…": its panel (../shared/tools.css) hangs from the button's right edge, the window's side. */
+.tb-btn.more {
+    width: 30px;
+    padding: 0;
+}
+
+.tb-btn.more.open {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+.menu.drop-panel {
+    left: auto;
+    right: 0;
+    top: calc(100% + 6px);
+    min-width: 200px;
+    /* The window can be made lower than the menu is. */
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
+    transform: translateY(-4px);
+}
+
+.menu.drop-panel.open {
+    transform: none;
+}
+
+.menu .drop-item {
+    flex: none;
+    gap: var(--sp-4);
+    height: 32px;
+}
+
+.menu .drop-item:disabled {
+    opacity: 0.4;
+    background: none;
+    cursor: default;
+}
+
+.menu .danger {
+    color: var(--danger);
+}
+
+.menu .danger:hover {
+    background: var(--danger-solid);
     color: #fff;
 }
 
-/* Hover DEEPENS the accent rather than lightening it: white 11px labels on a lighter
-   purple drop to 3.7:1. A filter says that once for both themes — the light theme's
-   --accent-hover is already the darker step, the dark theme's is the lighter one. */
-.tb-btn.active:hover {
-    filter: brightness(0.9);
-}
-
-.tb-btn svg {
-    width: 14px;
-    height: 14px;
+.drop-rule {
+    flex: none;
+    height: 1px;
+    margin: var(--sp-1) var(--sp-3);
+    background: var(--overlay-border);
 }
 
 /* −, readout, + read as one control, so they share a single pill and lose their inner
@@ -176,26 +274,50 @@ body {
 .tb-zoom,
 .cmp-seg {
     display: flex;
+    flex: none;
     gap: 1px;
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     overflow: hidden;
-    background: rgba(var(--fg-rgb), 0.08);
+    background: var(--surface-active);
 }
 
 .tb-zoom .tb-btn,
 .cmp-seg .tb-btn {
     border-radius: 0;
-    background: transparent;
+    color: var(--text-primary);
+}
+
+.tb-zoom .tb-btn:focus-visible,
+.cmp-seg .tb-btn:focus-visible {
+    outline-offset: -2px;
 }
 
 .tb-btn.zoom-step {
-    padding: 6px 7px;
+    padding: 0 7px;
 }
 
 /* Minimize / maximize: icon-only, tighter than the labelled buttons, reading as one group
    with the close button at the end of the row. */
-.tb-btn.win {
-    padding: 6px 8px;
+.tb-btn.win,
+.tb-btn.close {
+    width: 30px;
+    padding: 0;
+}
+
+/* The frame's own buttons, set apart from the picture's. */
+#min-btn {
+    position: relative;
+    margin-left: 11px;
+}
+
+#min-btn::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: -6px;
+    width: 1px;
+    background: var(--border-default);
 }
 
 /* One button, two glyphs — the state comes from the main process (a window can also be
@@ -213,6 +335,11 @@ body.maximized .ic-restore {
     display: block;
 }
 
+/* Nothing of the picture's is left next to them while comparing. */
+body.comparing #min-btn::before {
+    display: none;
+}
+
 .tb-btn:disabled {
     opacity: 0.35;
     cursor: default;
@@ -220,6 +347,7 @@ body.maximized .ic-restore {
 
 .tb-btn:disabled:hover {
     background: transparent;
+    color: var(--text-secondary);
 }
 
 /* The zoom readout changes on every wheel notch, so the digits are fixed-width and the
@@ -248,122 +376,207 @@ body.cmp-showing .tb-btn.zoom span {
 }
 
 .tb-btn.zoom.on:hover {
-    background: var(--accent);
-    color: #fff;
+    background: var(--overlay-on);
 }
 
-/* ── Annotation toolbar (second row, only while drawing is on) ─────────────── */
-.drawbar,
-.cmpbar {
-    flex: 0 0 auto;
+/* ── The tools ─────────────────────────────────────────────────────────────── */
+
+/* Docked to the left edge, as wide as its buttons: one column, or two in a window that is too
+   low for one. windows/viewer.rs opens the window wider by the larger of the two (CHROME_W),
+   so the picture loses nothing to it. */
+.rail {
+    grid-area: rail;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
+    flex-direction: column;
+    gap: 13px;
+    padding: var(--sp-4) 7px var(--sp-4) var(--sp-4);
     background: var(--bg-raised);
-    border-bottom: 1px solid rgba(var(--fg-rgb), 0.08);
+    border-right: 1px solid var(--border-subtle);
+    /* The ring around the ink in use is cut out with the rail's own colour. */
+    --overlay-surface-solid: var(--bg-raised);
 }
 
-.drawbar[hidden],
-.cmpbar[hidden] {
-    display: none;
-}
-
-.db-group {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.db-sep {
-    width: 1px;
-    height: 18px;
-    background: rgba(var(--fg-rgb), 0.14);
-}
-
-.db-btn {
-    width: 28px;
-    height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--text-primary);
-    cursor: pointer;
-    transition: background 0.15s ease;
-}
-
-.db-btn:hover:not(:disabled) {
-    background: rgba(var(--fg-rgb), 0.14);
-}
-
-.db-btn.active {
-    background: var(--accent);
-    color: #fff;
-}
-
-.db-btn:disabled {
-    opacity: 0.3;
-    cursor: default;
-}
-
-.db-btn svg {
-    width: 15px;
-    height: 15px;
-}
-
-/* Stroke-width picker: a dot the size of what it draws. */
-.dot {
-    display: block;
-    border-radius: 50%;
-    background: currentColor;
-}
-
-.dot.s1 {
-    width: 4px;
-    height: 4px;
-}
-
-.dot.s2 {
-    width: 7px;
-    height: 7px;
-}
-
-.dot.s3 {
-    width: 11px;
-    height: 11px;
-}
-
-.swatch {
+.rail-group {
     position: relative;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 1px solid rgba(var(--fg-rgb), 0.25);
-    border-radius: 50%;
-    cursor: pointer;
+    display: grid;
+    grid-template-columns: var(--tool-size);
+    gap: var(--sp-1);
 }
 
-.swatch.active {
-    box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 3px var(--text-primary);
+/* The line before each group stands in the middle of the gap. */
+.rail-group:not(:first-child)::before {
+    content: '';
+    position: absolute;
+    top: -7px;
+    right: 6px;
+    left: 6px;
+    height: 1px;
+    background: var(--border-default);
+}
+
+/* What opens does so beside the rail, so the button says it with a corner, not a chevron. */
+.rail .bar-btn.drop {
+    position: relative;
+    width: var(--tool-size);
+}
+
+.rail .bar-btn.drop::after {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    width: 0;
+    height: 0;
+    margin: 0;
+    border: 2.5px solid;
+    border-color: transparent currentColor currentColor transparent;
+    background: none;
+    -webkit-mask: none;
+    mask: none;
+}
+
+.rail .drop-panel {
+    top: -3px;
+    left: calc(100% + 14px);
+    transform: translateX(-4px);
+}
+
+/* No room further down: it ends level with its button instead. */
+.rail .drop-panel.up {
+    top: auto;
+    bottom: -3px;
+}
+
+.rail .drop-panel.open {
+    transform: none;
+}
+
+@media (max-height: 521px) {
+    .rail-group {
+        grid-template-columns: repeat(2, var(--tool-size));
+    }
+
+    /* Beside the rail, not over the button next to it. */
+    .rail .drop-box {
+        position: static;
+    }
+}
+
+/* ── Inks ──────────────────────────────────────────────────────────────────── */
+
+/* Where there is room they lie open on the rail; in a lower window they are a panel like any
+   other (../shared/tools.css). */
+@media (min-height: 682px) {
+    #ink-btn {
+        display: none;
+    }
+
+    .rail .inks.drop-panel {
+        position: static;
+        flex-direction: column;
+        padding: 0;
+        border: none;
+        background: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        box-shadow: none;
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transform: none;
+    }
+
+    .rail .swatch {
+        width: 18px;
+        height: 18px;
+        margin: 3px 7px;
+    }
+
+    .rail .swatch::after,
+    .rail .swatch input {
+        top: -3px;
+        right: -7px;
+        bottom: -3px;
+        left: -7px;
+    }
+
+    .rail .swatch input {
+        width: 32px;
+        height: 24px;
+    }
 }
 
 /* Custom colour: the native picker sits invisibly over a rainbow dot. */
 .swatch.custom {
-    overflow: hidden;
     background: conic-gradient(#ff3b30, #ffd60a, #32d74b, #0a84ff, #bf5af2, #ff3b30);
 }
 
-.swatch.custom input {
+.swatch input {
     position: absolute;
-    inset: -6px;
+    top: -6px;
+    right: -5px;
+    bottom: -6px;
+    left: -5px;
+    z-index: 1;
+    width: calc(100% + 10px);
+    height: calc(100% + 12px);
     padding: 0;
     border: none;
     opacity: 0;
     cursor: pointer;
+}
+
+/* ── The row under the picture: the gallery strip, and the zoom ────────────── */
+
+/* Its height is part of CHROME_H in windows/viewer.rs, which makes the window fit the
+   picture. */
+.foot {
+    grid-area: foot;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-5);
+    min-width: 0;
+    padding: 0 10px;
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* Cropping and picking a colour are done on the picture that is on screen: the strip, which
+   leads to another one, makes room for a word on what to do there. */
+.errand {
+    flex: 1 1 auto;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-5);
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+}
+
+body[data-mode="crop"] .errand,
+body[data-mode="color"] .errand {
+    display: flex;
+}
+
+body[data-mode="crop"] .strip,
+body[data-mode="color"] .strip,
+body[data-mode="crop"] .for-color,
+body[data-mode="color"] .for-crop {
+    display: none;
+}
+
+.cmpbar {
+    grid-area: compare;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-3) 10px;
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.cmpbar[hidden] {
+    display: none;
 }
 
 /* The padding is the picture's breathing room — without it a fitted screenshot runs
@@ -376,7 +589,7 @@ body.cmp-showing .tb-btn.zoom span {
 }
 
 .stage {
-    flex: 1;
+    grid-area: stage;
     position: relative;
     overflow: hidden;
     display: flex;
@@ -428,15 +641,15 @@ body.cmp-showing .tb-btn.zoom span {
 }
 
 /* The annotation layer is parked exactly on top of the rendered image (viewer.js
-   keeps its box in sync) and stays click-through until drawing is turned on. */
+   keeps its box in sync) and is click-through unless there is a tool in hand. */
 #viewer-canvas {
     position: absolute;
     pointer-events: none;
 }
 
 /* Draw mode frames the drawable area, so there's no guessing where the pen bites:
-   the letterbox around the image drops to near-black, and the image edge gets an
-   accent ring with corner brackets. */
+   the letterbox around the image drops to near-black, and the image edge gets the
+   selection frame of the capture overlays. */
 .stage.drawing {
     background: var(--stage-dim);
 }
@@ -444,60 +657,31 @@ body.cmp-showing .tb-btn.zoom span {
 .stage.drawing #viewer-canvas {
     pointer-events: auto;
     cursor: crosshair;
+    touch-action: none; /* a finger draws too, instead of scrolling */
+}
+
+/* Nothing in hand, and over a mark that can be picked up. */
+.stage.over #viewer-canvas {
+    pointer-events: auto;
+    cursor: move;
+    touch-action: none;
 }
 
 /* Marker only — sized/placed with the canvas by viewer.js, never hit-tested, never
-   part of what gets copied. Everything is drawn INWARD (inset ring, brackets pinned
-   to 0): anything outside the box is clipped on whichever axis the fitted image runs
-   flush with the stage. The dark halo behind the ring keeps it readable over pale
-   screenshots. */
+   part of what gets copied. Drawn INWARD: anything outside the box is clipped on whichever
+   axis the fitted image runs flush with the stage. Two tones, so one of them shows on any
+   screenshot. */
 .draw-frame {
     position: absolute;
     pointer-events: none;
     z-index: 4;
-    box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px rgba(0, 0, 0, 0.5);
+    box-shadow: inset 0 0 0 2px var(--capture-line), inset 0 0 0 3px var(--capture-halo);
 }
 
-.draw-frame[hidden] {
+/* With a region chosen there is one frame to look at, and it is that one. */
+.draw-frame[hidden],
+.stage.cropped .draw-frame {
     display: none;
-}
-
-.draw-frame span {
-    position: absolute;
-    width: 26px;
-    height: 26px;
-    border: 5px solid var(--accent);
-    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
-}
-
-/* Sat on the inside edge for the same reason the ring is: nothing outside the image
-   box survives the stage's overflow. */
-.draw-frame span.tl {
-    top: 0;
-    left: 0;
-    border-right: none;
-    border-bottom: none;
-}
-
-.draw-frame span.tr {
-    top: 0;
-    right: 0;
-    border-left: none;
-    border-bottom: none;
-}
-
-.draw-frame span.bl {
-    bottom: 0;
-    left: 0;
-    border-right: none;
-    border-top: none;
-}
-
-.draw-frame span.br {
-    bottom: 0;
-    right: 0;
-    border-left: none;
-    border-top: none;
 }
 
 /* Action bar for the crop selection, parked under it by viewer.js. */
@@ -505,46 +689,49 @@ body.cmp-showing .tb-btn.zoom span {
     position: absolute;
     z-index: 6;
     display: flex;
-    gap: 6px;
-    padding: 5px;
-    background: var(--float-bg);
-    border: 1px solid rgba(var(--fg-rgb), 0.12);
-    border-radius: var(--r-md);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+    background: var(--overlay-surface);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--overlay-shadow);
 }
 
 .crop-bar[hidden] {
     display: none;
 }
 
-.cb-btn {
-    color: var(--float-text);
-    border: none;
-    border-radius: var(--r-sm);
-    padding: 5px 10px;
-    background: rgba(var(--fg-rgb), 0.1);
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: var(--fs-xs);
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background 0.15s ease;
+#crop-cancel {
+    padding-left: var(--sp-5);
 }
 
-.cb-btn:hover {
-    background: rgba(var(--fg-rgb), 0.2);
+/* The colour under the pointer, next to it. */
+.color-tag {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 7px 10px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-md);
+    background: var(--overlay-surface);
+    box-shadow: var(--overlay-shadow);
+    color: var(--overlay-text);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: var(--fw-semibold);
+    pointer-events: none;
 }
 
-.cb-btn.primary {
-    background: var(--accent);
-    color: #fff;
+.color-tag[hidden] {
+    display: none;
 }
 
-.cb-btn.primary:hover {
-    filter: brightness(0.9);
-}
-
-/* Live text entry: sized/coloured to match what the canvas will render. */
+/* Live text entry: sized, coloured and placed to match what the canvas will render, with
+   nothing behind it — a tinted box made red text on it unreadable. */
 .text-wrap {
     position: absolute;
     z-index: 5;
@@ -555,55 +742,66 @@ body.cmp-showing .tb-btn.zoom span {
 }
 
 .text-wrap textarea {
+    display: block;
     min-width: 60px;
     padding: 1px 4px;
-    background: var(--float-bg);
-    border: 1px dashed rgba(var(--fg-rgb), 0.65);
+    /* Back by the padding, so the first letter stands where the picture was clicked;
+       upwards the same is done by styleTextBox. */
+    margin: 0 0 0 -4px;
+    background: transparent;
+    border: none;
     border-radius: var(--r-xs);
-    outline: none;
+    outline: 1px solid var(--capture-line);
+    box-shadow: 0 0 0 2px var(--capture-halo), 0 0 0 3px rgba(0, 0, 0, 0.25);
     resize: none;
     overflow: hidden;
     white-space: pre;
     line-height: 1.25;
-    font-family: var(--font-ui);
+    /* The stack viewer.js draws with (FONT_STACK). */
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     user-select: text;
 }
 
 .text-wrap textarea::placeholder {
-    color: rgba(var(--fg-rgb), 0.45);
+    /* The ink itself, so it shows on whatever the ink shows on. */
+    color: currentColor;
+    opacity: 0.6;
 }
 
 /* ←/→ overlay arrows: visible while the mouse is in the window, hidden at the
-   ends of the gallery (disabled). Fixed so the zoomed stage scroll can't move them. */
+   ends of the gallery (disabled). They share the stage's cell rather than sit in the stage,
+   so the zoomed stage scroll can't move them. */
 .nav-btn {
-    position: fixed;
-    top: 50%;
-    transform: translateY(-50%);
+    grid-area: stage;
+    align-self: center;
+    position: relative;
+    margin: 0 10px;
     width: 36px;
     height: 60px;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: none;
-    border-radius: var(--r-md);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
     background: var(--float-bg);
     color: var(--float-text);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
     cursor: pointer;
     opacity: 0;
-    transition: opacity 0.15s ease, background 0.15s ease;
+    transition: opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
 
 .nav-btn.prev {
-    left: calc(10px + var(--inset-left, 0px));
+    justify-self: start;
 }
 
 .nav-btn.next {
-    right: calc(10px + var(--inset-right, 0px));
+    justify-self: end;
 }
 
-body:hover .nav-btn:not(:disabled) {
-    opacity: 0.9;
+body:hover .nav-btn:not(:disabled),
+.nav-btn:focus-visible {
+    opacity: 1;
 }
 
 .nav-btn:not(:disabled):hover {
@@ -621,15 +819,16 @@ body:hover .nav-btn:not(:disabled) {
     height: 20px;
 }
 
-/* Bottom filmstrip: click a thumbnail to jump to it. */
+/* Filmstrip: click a thumbnail to jump to it. */
 .strip {
-    flex: 0 0 64px;
+    flex: 1 1 auto;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 10px;
-    background: var(--bg-raised);
-    border-top: 1px solid rgba(var(--fg-rgb), 0.08);
+    gap: var(--sp-3);
+    min-width: 0;
+    height: 100%;
+    /* The ring around the picture on screen, while comparing, is drawn outside it. */
+    padding: 0 3px;
     overflow-x: auto;
     overflow-y: hidden;
 }
@@ -653,18 +852,11 @@ body:hover .nav-btn:not(:disabled) {
 .strip-item img {
     display: block;
     height: 100%;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
     border: 2px solid transparent;
     opacity: 0.55;
-    transition: opacity 0.15s ease, border-color 0.15s ease;
+    transition: opacity var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
     -webkit-user-drag: none;
-}
-
-/* Locked while the drawing tools are open — the arrows are hidden for the same reason
-   (see syncNav in viewer.js), and a live filmstrip would just be the same trapdoor. */
-.strip.locked {
-    opacity: 0.4;
-    pointer-events: none;
 }
 
 .strip-item:hover img {
@@ -686,7 +878,7 @@ body:hover .nav-btn:not(:disabled) {
 .strip.picking .strip-item.active {
     outline: 2px solid var(--text-primary);
     outline-offset: 1px;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
 }
 
 /* ── Compare mode ─────────────────────────────────────────────────────────────
@@ -736,11 +928,12 @@ body.cmp-showing .toolbar {
     background: var(--float-bg);
     color: var(--float-text);
     font-family: inherit;
-    font-size: 10px;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-semibold);
     line-height: 1;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0 0 1px var(--overlay-border), 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 .strip.picking .pick-no {
@@ -749,17 +942,12 @@ body.cmp-showing .toolbar {
 
 .strip-item.picked .pick-no,
 .pick-no:hover {
-    /* A shade off the accent, not the accent: white on the dark theme's lighter purple
-       measures 4.23:1 at 10px, under the 4.5:1 a label this small needs — the same
-       measurement that moved the danger buttons onto --danger-solid. Mixing black in suits
-       both themes; the light accent is already past the limit and only gets further from
-       it. Measured after: 5.44:1 dark, 7.13:1 light. */
-    background: color-mix(in srgb, var(--accent) 86%, #000);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--text-on-accent);
 }
 
 .cmp-hint {
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
@@ -780,29 +968,20 @@ body:not(.cmp-showing) .cmp-seg {
 
 /* The picture is already in: the button removes now, so it stops looking like an
    invitation and starts looking like the state it reports. */
-.cmp-add.on {
-    background: var(--pos-chip-bg);
-    color: var(--pos-chip-text);
+.cmp-add.on,
+.cmp-add.on:hover {
+    background: var(--overlay-on);
+    color: var(--overlay-on-text);
 }
 
 .cmp-go:not(:disabled) {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--text-on-accent);
 }
 
 .cmp-go:not(:disabled):hover {
-    background: var(--accent);
-    filter: brightness(0.9);
-}
-
-.cmp-mode.active {
-    background: var(--pos-chip-bg);
-    color: var(--pos-chip-text);
-}
-
-.cmp-mode.active:hover {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid-hover);
+    color: var(--text-on-accent);
 }
 
 /* The row height comes from viewer.js as --cmp-pane-h. A percentage cannot do it: a
@@ -813,7 +992,7 @@ body:not(.cmp-showing) .cmp-seg {
 }
 
 .cmp-grid {
-    flex: 1;
+    grid-area: stage;
     display: grid;
     gap: 8px;
     padding: 10px;
@@ -841,7 +1020,7 @@ body:not(.cmp-showing) .cmp-seg {
     min-width: 0;
     min-height: 0;
     background: var(--bg-raised);
-    border: 1px solid rgba(var(--fg-rgb), 0.1);
+    border: 1px solid var(--border-default);
     border-radius: var(--r-md);
     overflow: hidden;
 }
@@ -853,12 +1032,12 @@ body:not(.cmp-showing) .cmp-seg {
 
 /* The header is the drag handle — all of it, not a 12px grip nobody hits. */
 .cmp-head {
-    flex: 0 0 26px;
+    flex: 0 0 28px;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--sp-3);
     padding: 0 4px 0 6px;
-    background: rgba(var(--fg-rgb), 0.06);
+    background: var(--surface-hover);
     font-size: var(--fs-xs);
     color: var(--text-secondary);
     cursor: grab;
@@ -903,12 +1082,12 @@ body:not(.cmp-showing) .cmp-seg {
 
 .cmp-drop {
     flex: 0 0 auto;
-    width: 18px;
-    height: 18px;
+    width: 22px;
+    height: 22px;
     display: grid;
     place-items: center;
     border: none;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
@@ -975,61 +1154,95 @@ body:not(.cmp-showing) .cmp-seg {
 }
 
 
-/* ── Narrow window: fold the tools into a "…" menu ──────────────────────────────
-   A tall scroll capture makes the viewer narrow (it is sized to the image), and the
-   toolbar then ran past the right edge — the minimize / maximize / close buttons were
-   the first to disappear. viewer.js measures the row; when the labelled tools do not
-   fit, body.tb-collapsed moves them into a popover under the "…" button and the window
-   controls stay in the visible row. Button ids do not change, so the existing wiring
-   and the compare/draw state classes keep working inside the menu. */
-.toolbar-actions {
-    position: relative;
+/* ── "Delete it?" ─────────────────────────────────────────────────────────── */
+
+.ask {
+    width: 320px;
+    max-width: calc(100vw - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-lg);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-lg);
+    color: var(--text-primary);
 }
 
-.tb-tools {
+.ask::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.ask h2 {
+    font-size: 14px;
+    font-weight: var(--fw-semibold);
+}
+
+.ask p {
+    margin-top: var(--sp-3);
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+}
+
+.ask-actions {
     display: flex;
-    gap: 6px;
+    justify-content: flex-end;
+    gap: var(--sp-3);
+    margin-top: 18px;
 }
 
-#more-btn {
-    display: none;
-    padding: 6px 8px;
+.ask-actions .tb-btn {
+    height: 30px;
+    padding: 0 14px;
 }
 
-body.tb-collapsed #more-btn {
-    display: flex;
+#ask-cancel {
+    background: var(--surface-active);
+    color: var(--text-primary);
 }
 
-body.tb-collapsed .tb-tools {
-    display: none;
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 180px;
-    padding: 6px;
-    background: var(--bg-raised);
-    border: 1px solid rgba(var(--fg-rgb), 0.12);
-    border-radius: var(--r-sm);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    z-index: 50;
+/* ── Narrow windows ───────────────────────────────────────────────────────────
+   A tall scroll capture makes the viewer narrow (it is sized to the image). The softest goes
+   first: the time, then words, and no button ever. Copy keeps its word: it is what the window
+   is opened for. Each step is where the longest title row, in Turkish and while cropping,
+   stops fitting. */
+@media (max-width: 830px) {
+    .ti-time {
+        display: none;
+    }
 }
 
-body.tb-collapsed.tb-menu-open .tb-tools {
-    display: flex;
+@media (max-width: 750px) {
+    .tb-btn.task {
+        width: 30px;
+        padding: 0;
+    }
+
+    .tb-btn.task span {
+        display: none;
+    }
 }
 
-body.tb-collapsed .tb-tools .tb-btn {
-    width: 100%;
-    justify-content: flex-start;
-    background: transparent;
+@media (max-width: 660px) {
+    .tb-btn.save {
+        width: 30px;
+        padding: 0;
+    }
+
+    .tb-btn.save span {
+        display: none;
+    }
+
+    .tb-line {
+        margin: 0 var(--sp-2);
+    }
 }
 
-body.tb-collapsed .tb-tools .tb-btn:hover {
-    background: rgba(var(--fg-rgb), 0.08);
-}
-
-body.tb-collapsed.tb-menu-open #more-btn {
-    background: rgba(var(--fg-rgb), 0.16);
+@media (max-width: 610px) {
+    .ti-chip:not(.ti-dim),
+    /* Zooming is ctrl+wheel and the keys as well. */
+    body[data-mode="crop"] .tb-zoom,
+    body[data-mode="color"] .tb-zoom {
+        display: none;
+    }
 }

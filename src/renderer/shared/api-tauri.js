@@ -491,6 +491,8 @@
         viewerMinimize: () => send('viewer_minimize'),
         viewerToggleMaximize: () => send('viewer_toggle_maximize'),
         viewerCopyAnnotated: (dataUrl) => send('viewer_copy_annotated', { dataUrl }),
+        viewerSaveImage: (dataUrl) => send('viewer_save_image', { dataUrl }),
+        viewerSetOnTop: (on) => send('viewer_set_on_top', { on }),
         viewerCompareImages: (ids) => ask('viewer_compare_images', { ids }, []),
 
         // ── Yüzen widget ────────────────────────────────────────────────────

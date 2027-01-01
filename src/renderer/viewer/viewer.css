@@ -33,6 +33,7 @@
     padding: 0;
     box-sizing: border-box;
     user-select: none;
+    -webkit-user-select: none; /* WKWebView öneksizi tanımıyor: çizerken düğme yazıları seçiliyordu */
 }
 
 html,
@@ -760,6 +761,7 @@ body[data-mode="color"] .for-crop {
     /* The stack viewer.js draws with (FONT_STACK). */
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     user-select: text;
+    -webkit-user-select: text; /* yoksa WKWebView'da yazı yazılamıyor */
 }
 
 .text-wrap textarea::placeholder {

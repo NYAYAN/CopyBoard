@@ -44,7 +44,7 @@
         "displayLanguageSelector": false
       },
       "webviewInstallMode": {
-        "type": "downloadBootstrapper"
+        "type": "embedBootstrapper"
       }
     },
     "publisher": "Nurullah YAYAN",

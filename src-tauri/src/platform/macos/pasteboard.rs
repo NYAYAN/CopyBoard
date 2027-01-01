@@ -161,6 +161,29 @@ mod tests {
         }
     }
 
+    /// Metni koyup işareti ayrı bir çağrıyla ekleyen yazıcı (arboard böyle): arada bakılınca
+    /// "gizli değil" görünüyor ve metin okunabiliyor. İzleyici bu yüzden okuduktan sonra bir
+    /// kez daha bakıyor; sonradan eklenen işaretin o bakışta görünmesi gerekiyor.
+    #[test]
+    fn metinden_sonra_eklenen_isaret_gorunuyor() {
+        let _kilit = pano_kilidi();
+        let saved = read_text();
+
+        write_text("parola");
+        assert!(!is_concealed(), "işaret henüz yokken var görünüyor; test o anı kuramadı");
+        assert_eq!(read_text().as_deref(), Some("parola"));
+        autoreleasepool(|_| {
+            let marker = NSString::from_str(CONCEALED_TYPES[0]);
+            let pb = NSPasteboard::generalPasteboard();
+            assert!(pb.setString_forType(&NSString::from_str(""), &marker), "işaret eklenemedi");
+        });
+        assert!(is_concealed(), "sonradan eklenen işaret görünmüyor — parola geçmişe düşerdi");
+
+        if let Some(s) = saved {
+            write_text(&s);
+        }
+    }
+
     #[test]
     fn change_count_kopyada_artiyor() {
         let _kilit = pano_kilidi();

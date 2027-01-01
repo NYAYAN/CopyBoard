@@ -12,7 +12,8 @@
 //! Parola yöneticilerinin sentinel tipleri, metin OKUNMADAN ÖNCE kontrol ediliyor
 //! (bkz. [`crate::platform::clipboard_is_concealed`]). Bu davranışı kaybetmek gerçek
 //! bir güvenlik gerilemesidir. Windows'ta okuma da pano AÇIKKEN bir kez daha bakıyor:
-//! açmadan sorulan ilk bakış, metin ile işaretin arasına düşebiliyor.
+//! açmadan sorulan ilk bakış, metin ile işaretin arasına düşebiliyor. Mac'te pano
+//! kilitlenmiyor; orada işarete, metin okunduktan kısa bir süre sonra yeniden bakılıyor.
 //!
 //! ## Ana thread
 //!
@@ -34,6 +35,9 @@ static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 /// Ana thread meşgulse (modal menü, uzun bir işlem) yoklamayı sonsuza dek
 /// bekletme — bir tur atla, bir sonraki saniyede tekrar dene.
 const MAIN_THREAD_TIMEOUT: Duration = Duration::from_millis(2000);
+/// Mac'te parola yöneticisi metni koyup işaretini ayrı bir çağrıyla ekleyebiliyor
+/// (arboard böyle yapıyor). Metin o arada okunduysa işaret bu süre içinde gelmiş oluyor.
+const MARKER_GRACE: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 pub struct Watcher {
@@ -94,11 +98,25 @@ fn read_if_changed(app: &tauri::AppHandle, last_count: &mut i64) -> Option<Strin
     match rx.recv_timeout(MAIN_THREAD_TIMEOUT) {
         Ok(Ok(Some((count, text)))) => {
             *last_count = count;
-            text
+            text.filter(|_| !marked_after_read(app))
         }
         Ok(Ok(None)) => None,
         Ok(Err(())) | Err(_) => None,
     }
+}
+
+/// Az önce okunan metne sonradan "geçmişe alma" işareti kondu mu? Windows'ta sormaya
+/// gerek yok: orada metin, pano açıkken işarete bakılarak okunuyor.
+fn marked_after_read(app: &tauri::AppHandle) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    std::thread::sleep(MARKER_GRACE);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = app.run_on_main_thread(move || {
+        let _ = tx.send(crate::platform::clipboard_is_concealed());
+    });
+    asked.is_ok() && rx.recv_timeout(MAIN_THREAD_TIMEOUT).unwrap_or(false)
 }
 
 /// Açılışta panonun o anki sayacını okur. Okunamazsa -1 döner ve ilk tur normal
@@ -164,7 +182,7 @@ fn capture_startup_clipboard_if_new(app: &tauri::AppHandle) {
         return;
     }
     let Ok(Some(text)) = rx.recv_timeout(MAIN_THREAD_TIMEOUT) else { return };
-    if text.is_empty() {
+    if text.is_empty() || marked_after_read(app) {
         return;
     }
 

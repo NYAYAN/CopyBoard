@@ -1,3 +1,19 @@
+# CopyBoard v3.5.0 Release Notes
+
+Resim görüntüleyicide çizdiklerinizi boyutlandırabiliyor, hepsini tek listede görebiliyorsunuz; sağ tıkta tarayıcının menüsü artık çıkmıyor.
+
+## ✨ Yeni
+
+- **Çizdiklerinizi boyutlandırın.** Seçtiğiniz çizimin çevresinde tutamaklar çıkıyor. Numaralar ve metin de büyüyüp küçülüyor, okun iki ucu ayrı ayrı çekiliyor. Köşeden çekerken `Shift` oranı koruyor.
+- **Bütün çizimler tek listede.** Sol kenardaki çanta düğmesi resimdeki çizimleri gösteriyor, üstünde kaç tane oldukları yazıyor. Bir satırın üstüne gelince hangisi olduğu resimde beliriyor; tıklayınca seçiliyor, × ile siliniyor.
+
+## 🐛 Düzeltmeler
+
+- **Sağ tıkta tarayıcının menüsü çıkıyordu.** Görüntüleyicideki "Farklı kaydet" resmi çizdiklerinizle birlikte kaydetmiyordu; bunun için üstteki Kaydet düğmesini kullanın. Menü yazı kutularında ve seçili yazıda duruyor.
+- **Yüzen araçtan kopyaladıktan sonra `Ctrl+V` boşa gidebiliyordu (Windows).** Yazdığınız pencere yeni açılmışsa klavye ona değil, ondan öncekine dönüyordu.
+
+---
+
 # CopyBoard v3.4.0 Release Notes
 
 Ekranın tamamı tek tuşla alınıyor, Print Screen tuşu CopyBoard'u açabiliyor; bütün ekranlar ve resim görüntüleyici yenilendi.

@@ -51,7 +51,9 @@ npx tauri build --bundles app
    * JS ve Rust testleri — bozuk bir sürüm kullanıcıya kendiliğinden kurulacağı için
      testler yayından ÖNCE koşuyor;
    * macOS arm64 (**CopyBoard Dev** ile imzalı, imza ölçülerek doğrulanıyor) ve Windows
-     NSIS paketleri, güncelleyici için de imzalı (`.sig`);
+     NSIS paketleri;
+   * **güncelleme imzası** (`.sig`) ayrı ve boş bir makinede: anahtar, başkalarının kodunu
+     derleyen makineye hiç gitmiyor (bkz. [SIGNING.md](SIGNING.md) §1);
    * **paket sınaması**: paketler GitHub'ın Mac ve Windows makinelerinde önceki sürümden
      güncellenip gerçek tuş ve fareyle kullanılıyor. Geçmezse **yayın yapılmaz** — bkz.
      [aşağısı](#paket-sınaması-yayından-önce);
@@ -163,9 +165,14 @@ Birden çok sürüm atlanıyorsa diyalog bunu söylüyor ve pencerede hepsi "Yen
 Notlar Markdown; madde devam satırları, tablolar ve `**Başlık.** açıklama` düzeni
 destekleniyor (`src/renderer/shared/release-notes.js`, testi `test/release-notes.test.mjs`).
 
-**`createUpdaterArtifacts`** `tauri.conf.json`'da `false`; CI paketlerken
-`--config` ile açıyor. Yerelde açık olsaydı özel anahtarı olmayan her
-`npm run build` imza isteyip düşerdi.
+**`createUpdaterArtifacts`** `tauri.conf.json`'da `false` ve CI'da da kapalı: açık
+olsaydı `tauri build` özel anahtarı derleyen makinede isterdi. Arşivi ve imzayı CI ayrı
+adımlarda yapıyor (bkz. [SIGNING.md](SIGNING.md) §1).
+
+**Dışarıdan gelen kod sabit:** GitHub eylemleri commit kimliğiyle yazılı, OCR motorunun
+kaynağı ile dil dosyalarını `scripts/fetch-tesseract.mjs` içeriklerini doğrulayarak
+indiriyor. `tesseract-rs` yükseltilince yayın o betikte durur; yeni kimliklerin nasıl
+bulunacağı betiğin başında, eylemlerinki `release-tauri.yml`'nin başında yazıyor.
 
 **3.1.x'ten geçiş:** 3.1.x'te `pubkey` boştu ve güncelleyici çalışmıyordu; 3.2.0 bir
 kez elle kurulur, sonrası uygulamanın içinden gelir.

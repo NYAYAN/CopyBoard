@@ -12,7 +12,7 @@
 //! Erişilebilirlik imzanın "designated requirement"ına bağlı. CI paketleri yerel
 //! derlemelerle aynı "CopyBoard Dev" sertifikasıyla imzaladığı için gereksinim
 //! (`identifier … and certificate leaf = H…`) sürümler arasında aynı kalıyor;
-//! ad-hoc imzalı bir güncelleme ise yayın akışında baştan durduruluyor
+//! ad-hoc imzalı bir güncelleme ise yayın akışında durduruluyor
 //! (bkz. .github/workflows/release-tauri.yml).
 //!
 //! ## Elle kontrol HER ZAMAN yanıt vermeli

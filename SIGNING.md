@@ -44,13 +44,22 @@ pbcopy < ~/.tauri/copyboard.key
 değişkeni boş dize olarak geçiyor (değişken hiç yoksa CLI terminalsiz ortamda parola
 sormaya kalkıp düşüyor — NTerminal'de ölçüldü).
 
-### `createUpdaterArtifacts` neden CI'da açılıyor
+### Anahtarı CI'da yalnız bir iş görüyor
 
-`tauri.conf.json`'da `bundle.createUpdaterArtifacts: false`; CI paketlerken
-`--config '{"bundle":{"createUpdaterArtifacts":true}}'` ile açıyor. Bayrak açıkken
-`tauri build` güncelleme paketini (`.app.tar.gz`, `-setup.exe`) imzalamak ister:
-yapılandırmada açık olsaydı anahtarı olmayan her yerel `npm run build`
-`A public key has been found, but no private key.` hatasıyla biterdi.
+Derleme, başkalarının yüzlerce paketinin betiğini çalıştırıyor. Anahtar o makinede
+dursaydı paketlerden birine sızan biri onu alıp kurulu uygulamaların kabul edeceği bir
+"güncelleme" imzalayabilirdi. Bu yüzden `release-tauri.yml`'de:
+
+* **`build`** derliyor ve paketliyor; anahtarın adı bile geçmiyor. GitHub bir işin
+  makinesine, o işin betiğinde geçen her secret'ı baştan gönderiyor: `build`'e
+  `secrets.TAURI_SIGNING_PRIVATE_KEY` yazan bir satır, adımı hiç koşmasa da korumayı bozar.
+* **`imza`** boş bir makinede paketleri indirip `npx tauri signer sign` ile imzalıyor.
+  `--app-version` sürümü imzanın içine yazıyor.
+
+`bundle.createUpdaterArtifacts` bu yüzden CI'da da `false`. Açıkken `tauri build`
+paketleri kendisi imzalamak istiyor ve anahtar yoksa
+`A public key has been found, but no private key.` hatasıyla bitiyor. macOS'un güncelleme
+arşivini de (`.app.tar.gz`) yalnız o zaman ürettiği için onu `build`'in kendi adımı yapıyor.
 
 Yerelde güncelleme paketi üretmek gerekirse (ör. uçtan uca test) anahtarın **yolu**
 verilebilir — CLI yol ya da içerik kabul ediyor, yol vermek içeriği süreç ortamına
@@ -83,10 +92,11 @@ edilmiyor. Sonuçları:
   bir kez sıfırlanır. CI parmak izini (`998278a1…`) birebir denetliyor: aynı adla
   yeniden oluşturulmuş bir sertifikayla yayın DURUR — bilerek yenilenirse
   `release-tauri.yml`'deki `BEKLENEN_SERTIFIKA` da güncellenir.
-* **CI bu imza olmadan yayın yapmıyor:** güncelleme anahtarı varken sertifika yoksa iş
-  duruyor — ad-hoc imzalı bir güncelleme, güncelleyen herkesin iznini sessizce
-  sıfırlardı. Paketlemeden sonra imzanın gerçekten CopyBoard Dev ile atıldığı ve
-  gereksinimin sertifikaya bağlı olduğu da ölçülüyor.
+* **CI bu imza olmadan yayın yapmıyor:** sertifika yoksa macOS'un güncelleme arşivi
+  üretilmiyor ve paket sınaması eksiği görüp yayını durduruyor — ad-hoc imzalı bir
+  güncelleme, güncelleyen herkesin iznini sessizce sıfırlardı. Sertifika derleme
+  bittikten sonra açılıyor; paketlemeden sonra imzanın gerçekten CopyBoard Dev ile
+  atıldığı ve gereksinimin sertifikaya bağlı olduğu da ölçülüyor.
 
 ### Sertifikayı CI'a vermek (bir kez)
 
@@ -242,9 +252,8 @@ WSL'e gidip dağıtım yoksa derlemeyi düşürüyordu) ve üç durumu ayırıyo
 | Kimlik geçerli | `İmzalama kimliği doğrulandı: …` yazıp devam eder |
 
 Bilerek imzasız derlemek için `COPYBOARD_ALLOW_UNSIGNED=1`. CI
-(`release-tauri.yml`) bu muafiyeti yalnız ne sertifikanın ne güncelleme anahtarının
-tanımlı olduğu ortamda (ör. bir fork) kullanıyor; normal yayında kimlik geçici
-anahtarlıktan geliyor.
+(`release-tauri.yml`) bu muafiyeti yalnız sertifikanın tanımlı olmadığı ortamda
+(ör. bir fork) kullanıyor; normal yayında kimlik geçici anahtarlıktan geliyor.
 
 CI'da betik `security find-identity`'yi `-v` OLMADAN çağırıyor: `-v` yalnız
 güvenilen kimlikleri listeliyor ve geçici anahtarlıktaki sertifikaya güven ayarı

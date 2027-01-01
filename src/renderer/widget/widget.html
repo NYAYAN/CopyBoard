@@ -15,6 +15,9 @@
 
 <!-- `layout-pending`: ilk düzen (taraf + yön) gelene kadar içerik gizli — bkz. widget.js. -->
 <body class="layout-pending">
+    <!-- Yuvarlağın ortası ve ona asılı sahne; boyut ayarı sahneyi büyütüyor (widget.css). -->
+    <div id="anchor">
+    <div id="stage">
     <div id="history-panel" class="history-panel">
         <!-- The main window's filter bar, verbatim: search on the left, a compact
              segmented control on the right, one row. This panel used to stack the tabs
@@ -38,6 +41,10 @@
         </div>
         <div id="history-items" class="history-items">
             <!-- Items will be injected -->
+        </div>
+        <div id="undo-bar" class="undo-bar" role="status" hidden>
+            <span>Silindi</span>
+            <button class="undo-btn" id="btn-undo">Geri Al</button>
         </div>
     </div>
     <div id="widget-container" class="widget-container">
@@ -111,9 +118,12 @@
             </button>
         </div>
     </div>
+    </div>
+    </div>
     <script src="../shared/i18n.js"></script>
     <script src="../shared/render-utils.js"></script>
     <script src="../shared/content-type.js"></script>
+    <script src="geometry.js"></script>
     <script src="widget.js"></script>
 </body>
 

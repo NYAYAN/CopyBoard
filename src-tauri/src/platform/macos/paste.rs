@@ -110,6 +110,19 @@ fn reactivate_target() {
     });
 }
 
+/// Öndeki hâlâ bizsek hatırlanan uygulamaya döner.
+pub fn give_focus_back() {
+    let ours = autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .and_then(|app| app.bundleIdentifier())
+            .is_some_and(|id| is_self(&id.to_string()))
+    });
+    if ours {
+        reactivate_target();
+    }
+}
+
 /// Cmd+V gönderir. Erişilebilirlik izni yoksa sessizce hiçbir şey olmaz —
 /// çağıran taraf [`crate::platform::macos::permissions::is_trusted_accessibility`]
 /// ile önceden kontrol ediyor.

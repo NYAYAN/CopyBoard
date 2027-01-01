@@ -131,6 +131,7 @@ pub fn run() {
             commands::clipboard::copy_item,
             commands::clipboard::copy_text,
             commands::clipboard::delete_history_item,
+            commands::clipboard::restore_history_item,
             commands::clipboard::clear_history,
             commands::clipboard::add_to_favorites,
             commands::clipboard::remove_from_favorites,
@@ -141,16 +142,16 @@ pub fn run() {
             commands::clipboard::set_quickpaste_count,
             commands::shortcuts::set_shortcut,
             commands::shortcuts::set_shortcut_enabled,
-            capture::take_capture_frame,
             commands::shortcuts::set_print_screen,
             commands::shortcuts::borrow_print_screen,
+            capture::take_capture_frame,
             capture::share_capture_frame,
             capture::capture_retry,
             capture::snip_ready,
             capture::snip_shown,
             capture::capture_claim_monitor,
-            capture::snip_close,
             capture::capture_select_full,
+            capture::snip_close,
             commands::capture::snip_copy_image,
             commands::capture::snip_copy_buffer,
             commands::capture::snip_copy_color,
@@ -513,21 +514,23 @@ pub fn run() {
             }
 
             // Geliştirme kolaylığı: `--widget-race-test` widget sürüklemesinin BIRAKMA anını
-            // üretiyor. Renderer bırakınca iki çağrıyı arka arkaya gönderiyor — kalan
-            // deltayla son bir `drag`, hemen ardından `drag-end` — ve `widget_action` async
-            // olduğu için ikisi ayrı görevlerde, sırasız koşuyor. Düzenek widget'ı görev
-            // çubuğunun içine sürükleyip bu çifti iki iş parçacığından AYNI ANDA gönderiyor
-            // ve sonucu ölçüyor: widget çalışma alanında mı, canlı konum temizlendi mi?
+            // üretiyor. Renderer bırakınca iki çağrıyı arka arkaya gönderiyor — son bir
+            // `drag`, hemen ardından `drag-end` — ve `widget_action` async olduğu için ikisi
+            // ayrı görevlerde, sırasız koşuyor. Düzenek widget'ı görev çubuğunun içine
+            // sürükleyip bu çifti iki iş parçacığından AYNI ANDA gönderiyor ve sonucu
+            // ölçüyor: widget çalışma alanında mı, sürükleme bitti mi?
+            // Kullanıcının faresine dokunmuyor: imleç `DEBUG_CURSOR`dan okunuyor.
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--widget-race-test") {
                 let h = handle.clone();
                 std::thread::spawn(move || {
+                    use windows::widget;
                     std::thread::sleep(std::time::Duration::from_millis(2000));
-                    let Some(win) = h.get_webview_window("widget") else {
+                    if h.get_webview_window(widget::LABEL).is_none() {
                         println!("WIDGET_RACE: widget penceresi yok (gösterilmiyor olabilir)");
                         h.exit(0);
                         return;
-                    };
+                    }
                     let store = &h.state::<AppState>().store;
                     // ⚠ BÜTÜN widget anahtarları saklanıyor. İlk sürüm yalnız `widgetPos`'u
                     // geri yazıyordu; `drag-end` ise `widgetSide` ve `widgetDockParams`'ı da
@@ -538,49 +541,61 @@ pub fn run() {
                     let orig: Vec<(&str, Option<serde_json::Value>)> =
                         widget_keys.iter().map(|k| (*k, store.get_value(k))).collect();
                     let Some(m) = geom::primary_monitor(&h) else { h.exit(0); return };
-                    let work_bottom = m.work_y + m.work_height;
+                    // Dünya koordinatı (bkz. windows/widget_place.rs): Windows'ta fiziksel piksel.
+                    let world = |m: &geom::MonitorInfo| if cfg!(target_os = "windows") { m.scale } else { 1.0 };
+                    let u = world(&m);
+                    let work_bottom = (m.work_y + m.work_height) * u;
                     println!(
-                        "WIDGET_RACE: monitör {}x{}, çalışma alanı altı y={work_bottom} (görev çubuğu {} px)",
-                        m.width, m.height, m.y + m.height - work_bottom
+                        "WIDGET_RACE: monitör {}x{} ×{u}, çalışma alanı altı y={work_bottom} (görev çubuğu {} px)",
+                        m.width, m.height, m.y + m.height - m.work_y - m.work_height
                     );
 
-                    // DÜĞMENİN üst kenarı (pencerenin değil): yukarı modda pencere düğmenin
-                    // üstüne doğru uzun ve düğme onun DİBİNDE (bkz. widget.rs `window_rect`).
-                    let s = windows::widget::scale(&h);
-                    let button_top = |w: &tauri::WebviewWindow| -> f64 {
-                        let f = w.scale_factor().unwrap_or(1.0);
-                        let y = w.inner_position().map(|p| p.y as f64 / f).unwrap_or(0.0);
-                        let wh = w.inner_size().map(|z| z.height as f64 / f).unwrap_or(0.0);
-                        if windows::widget::debug_is_up() { y + wh - 68.0 * s } else { y }
+                    let act = |h: &tauri::AppHandle, action: &str, id: u64| {
+                        widget::handle_action(h, action, Some(serde_json::json!({ "id": id })));
+                    };
+                    let settle = || qa::on_main(&h, |_| ());
+                    let place = |x: f64, y: f64| {
+                        *widget::DEBUG_CURSOR.lock().unwrap() = Some((x, y));
+                        qa::on_main(&h, move |h| widget::debug_drop_at(h, x, y));
+                    };
+                    let drag_to = |id: u64, x: f64, y: f64| {
+                        *widget::DEBUG_CURSOR.lock().unwrap() = Some((x, y));
+                        act(&h, "drag", id);
+                        settle();
+                    };
+                    let button_bottom = || {
+                        let (_, y, side) = widget::debug_button_rect(&h);
+                        y + side
                     };
                     let (runs, mut stale, mut outside, mut mid_outside) = (40, 0, 0, 0);
                     for i in 0..runs {
                         // Gerçek renderer gibi her sürüklemeye benzersiz bir kimlik.
                         let id = 1_000_000 + i as u64;
                         // Başlangıç: çalışma alanının altından 150 px yukarıda, sağda.
-                        let (sx, sy) = (m.work_x + m.work_width - 300.0, work_bottom - 150.0);
-                        store.set("widgetPos", serde_json::json!({ "x": sx, "y": sy }));
-                        // Görev çubuğunun İÇİNE: düğmenin üstü çalışma alanının 20 px altı.
-                        windows::widget::handle_action(&h, "drag", Some(serde_json::json!({ "x": 0.0, "y": 170.0, "id": id })));
+                        let (sx, sy) = ((m.work_x + m.work_width - 300.0) * u, work_bottom - 150.0 * u);
+                        place(sx, sy);
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        drag_to(id, sx, sy);
+                        // Görev çubuğunun İÇİNE: düğmenin ortası çalışma alanının 20 px altı.
+                        drag_to(id, sx, sy + 170.0 * u);
                         // Sürüklemenin ORTASINDA widget nerede? Kullanıcının "yarısı kayboluyor"
                         // dediği an bu: parmak hâlâ basılıyken.
-                        if button_top(&win) + 68.0 * s > work_bottom + 0.5 { mid_outside += 1; }
+                        if button_bottom() > work_bottom + 0.5 { mid_outside += 1; }
 
-                        // Bırakma anı: son delta + drag-end, AYNI ANDA.
+                        // Bırakma anı: son hareket + drag-end, AYNI ANDA.
+                        *widget::DEBUG_CURSOR.lock().unwrap() = Some((sx, sy + 176.0 * u));
                         let (a, b) = (h.clone(), h.clone());
-                        let t1 = std::thread::spawn(move || {
-                            windows::widget::handle_action(&a, "drag", Some(serde_json::json!({ "x": 0.0, "y": 6.0, "id": id })));
-                        });
-                        let t2 = std::thread::spawn(move || windows::widget::handle_action(&b, "drag-end", Some(serde_json::json!({ "id": id }))));
+                        let t1 = std::thread::spawn(move || act(&a, "drag", id));
+                        let t2 = std::thread::spawn(move || act(&b, "drag-end", id));
                         let _ = (t1.join(), t2.join());
                         // Düzen değiştiyse pencere renderer'ın `relayout-ready` onayını bekliyor.
                         std::thread::sleep(std::time::Duration::from_millis(250));
 
-                        if windows::widget::debug_live_pos().is_some() { stale += 1; }
-                        if button_top(&win) + 68.0 * s > work_bottom + 0.5 { outside += 1; }
+                        if widget::debug_is_dragging() { stale += 1; }
+                        if button_bottom() > work_bottom + 0.5 { outside += 1; }
                     }
                     println!(
-                        "WIDGET_RACE: {runs} bırakmada — sürükleme ORTASINDA görev çubuğunda: {mid_outside}, bırakınca görev çubuğunda kaldı: {outside}, canlı konum temizlenmedi: {stale}"
+                        "WIDGET_RACE: {runs} bırakmada — sürükleme ORTASINDA görev çubuğunda: {mid_outside}, bırakınca görev çubuğunda kaldı: {outside}, sürükleme bitmedi: {stale}"
                     );
                     // ── Monitörler arası sürükleme hâlâ çalışıyor mu? ──────────────────────
                     // Sürüklerken sıkıştırma, küçük adımlarla ilerleyen bir sürüklemeyi monitör
@@ -595,20 +610,19 @@ pub fn run() {
                         None => println!("WIDGET_RACE: sağda bitişik monitör yok, geçiş sınaması atlandı"),
                         Some(r) => {
                             let id = 9_000_000u64;
-                            let sy = m.work_y + 300.0;
-                            store.set("widgetPos", serde_json::json!({ "x": m.x + m.width - 400.0, "y": sy }));
-                            // 60 adım × 15 px = 900 px sağa: kenarı ~400 px aşar.
-                            for _ in 0..60 {
-                                windows::widget::handle_action(&h, "drag", Some(serde_json::json!({ "x": 15.0, "y": 0.0, "id": id })));
+                            let (sx, sy) = ((m.x + m.width - 400.0) * u, (m.work_y + 300.0) * u);
+                            place(sx, sy);
+                            // 60 adım × 15 px = 900 px sağa: kenarı ~500 px aşar.
+                            for step in 0..=60 {
+                                drag_to(id, sx + step as f64 * 15.0 * u, sy);
                             }
-                            windows::widget::handle_action(&h, "drag-end", Some(serde_json::json!({ "id": id })));
-                            std::thread::sleep(std::time::Duration::from_millis(60));
-                            let v = store.get_value("widgetPos");
-                            let x = v.as_ref().and_then(|v| v.get("x")).and_then(|x| x.as_f64()).unwrap_or(0.0);
-                            let crossed = x >= r.x;
+                            act(&h, "drag-end", id);
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                            let (x, _, side) = widget::debug_button_rect(&h);
+                            let (x, left) = (x + side / 2.0, r.x * world(&r));
+                            let crossed = x >= left;
                             println!(
-                                "WIDGET_RACE: yan monitöre geçiş — düğme x={x} (sağ monitör {}..{}): {}",
-                                r.x, r.x + r.width,
+                                "WIDGET_RACE: yan monitöre geçiş — düğmenin ortası x={x} (sağ monitör {left}'ten başlıyor): {}",
                                 if crossed { "GEÇTİ" } else { "KENARDA TAKILDI" }
                             );
                         }

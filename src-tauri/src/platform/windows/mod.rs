@@ -8,11 +8,13 @@ pub mod clipboard_formats;
 pub mod foreground;
 pub mod paste;
 pub mod print_screen;
+pub mod screens;
 pub mod scroll;
 pub mod power;
 pub mod taskbar;
 pub mod theme;
 
+use super::Client;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -84,10 +86,62 @@ pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     Some((r.left, r.top, r.right, r.bottom))
 }
 
+/// Pencerenin istemci alanı, fiziksel piksel. Her thread'den, ana thread'i beklemeden.
+pub fn client_of(hwnd: isize) -> Client {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, USER_DEFAULT_SCREEN_DPI};
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let mut p = POINT::default();
+    // SAFETY: saf sorgular; pencere arada kapanırsa başarısız dönüyorlar.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return Client::Gone;
+        }
+        let dpi = GetDpiForWindow(hwnd);
+        if !IsWindowVisible(hwnd).as_bool() || dpi == 0 || !ClientToScreen(hwnd, &mut p).as_bool() {
+            return Client::Hidden;
+        }
+        let scale = dpi as f64 / USER_DEFAULT_SCREEN_DPI as f64;
+        Client::Shown { x: p.x as f64, y: p.y as f64, scale }
+    }
+}
+
+/// Pencereyi fiziksel dikdörtgene TEK çağrıda koyar ve topmost bandın önüne alır; odağa
+/// dokunmaz. Ana thread'den çağrılmalı.
+///
+/// Konum ve boyut ayrı ayrı verilince arada yarım bir şekil ekrana çıkıyor. Sonuç da
+/// okunuyor: pencere başka ölçekli bir ekrana geçerken `WM_DPICHANGED` bu çağrının İÇİNDE
+/// işleniyor ve tao pencereyi kendi hesabıyla yeniden boyutlandırıyor.
+pub fn place_topmost(
+    window: &tauri::WebviewWindow,
+    (x, y, w, h): (i32, i32, i32, i32),
+) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    let hwnd = hwnd_of(window)?;
+    // SAFETY: canlı HWND.
+    unsafe {
+        // Windows, bir ekran çıkınca oradaki pencereleri simge durumuna küçültebiliyor
+        // (Ayarlar → Ekran). Görev çubuğunda düğmesi olmayan widget'ı kimse geri getiremez.
+        if IsIconic(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        for _ in 0..2 {
+            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)
+                .map_err(|e| e.to_string())?;
+            if window_rect(hwnd.0 as isize) == Some((x, y, x + w, y + h)) {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Tauri'nin `hwnd()`u KENDİ `windows` sürümünün (0.61) `HWND`ini veriyor; bu crate
 /// 0.62 kullanıyor ve iki tip farklı. İkisi de aynı ham işaretçiyi sarıyor, o yüzden
 /// işaretçi üzerinden çevriliyor.
-fn hwnd_of(window: &tauri::WebviewWindow) -> Result<HWND, String> {
+pub(crate) fn hwnd_of(window: &tauri::WebviewWindow) -> Result<HWND, String> {
     window.hwnd().map(|h| HWND(h.0)).map_err(|e| e.to_string())
 }
 
@@ -252,6 +306,35 @@ pub fn is_enabled(window: &tauri::WebviewWindow) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     // SAFETY: saf sorgu.
     hwnd_of(window).map(|h| unsafe { IsWindowEnabled(h) }.as_bool()).unwrap_or(true)
+}
+
+/// Bkz. [`super::give_focus_back`].
+pub fn give_focus_back(from: &tauri::WebviewWindow, own: Option<&tauri::WebviewWindow>) {
+    let own = own.and_then(|w| hwnd_of(w).ok()).map(|h| h.0 as isize);
+    let target = match (own, foreground::user_window()) {
+        (Some(own), Some(user)) => Some(upper([own, user])),
+        (own, user) => own.or(user),
+    };
+    if let Some(target) = target {
+        hand_foreground_over(std::slice::from_ref(from), target);
+    }
+}
+
+/// İki pencereden üstte duranı, yani sonra kullanılanı.
+fn upper(pair: [isize; 2]) -> isize {
+    unsafe extern "system" fn first(h: HWND, l: LPARAM) -> BOOL {
+        let (pair, found) = unsafe { &mut *(l.0 as *mut ([isize; 2], isize)) };
+        if pair.contains(&(h.0 as isize)) {
+            *found = h.0 as isize;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut state = (pair, pair[1]);
+    // SAFETY: geri çağrı bu çağrı boyunca çalışıyor, `state` de o sürece yaşıyor. Pencereler
+    // üstten alta geliyor.
+    let _ = unsafe { EnumWindows(Some(first), LPARAM(&mut state as *mut _ as isize)) };
+    state.1
 }
 
 /// Ön planda verilen pencerelerden biri varsa, ön planı `target`e bırakır.

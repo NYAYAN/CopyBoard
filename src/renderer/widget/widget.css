@@ -45,9 +45,47 @@ body {
     -webkit-user-select: none;
 }
 
+/* ── Sahne ──────────────────────────────────────────────────────────────────── */
+/* #anchor yuvarlağın ORTASI. Pencerenin neresinde durduğunu ana süreç söylüyor, widget.js
+   buraya yazıyor; aşağıdakiler söylenene kadarki yeri. Sahne o noktaya asılı ve boyut ayarı
+   onun `zoom`u: düğme olduğu yerde büyüyor, pencere ise hiç oynamıyor.
+
+   Ölçüler windows/widget_place.rs'te de var; oradaki sınama ikisini karşılaştırıyor. */
+#anchor {
+    position: absolute;
+    left: calc(100% - 34px);
+    top: 36px;
+}
+
+.left-side #anchor {
+    left: 34px;
+}
+
+.up-side #anchor {
+    top: calc(100% - 36px);
+}
+
+#stage {
+    position: absolute;
+    right: -34px;
+    top: -36px;
+    width: 418px;
+    height: 420px;
+}
+
+.left-side #stage {
+    right: auto;
+    left: -34px;
+}
+
+.up-side #stage {
+    top: auto;
+    bottom: -36px;
+}
+
 /* ── History / Favorites panel ──────────────────────────────────────────────── */
 /* 350×400 is load-bearing: the main process sizes the widget window around these numbers
-   when the panel is open (windows/widget.rs HISTORY_H = 10 + 400 + 10, FULL_W). */
+   (windows/widget_place.rs). */
 .history-panel {
     position: absolute;
     right: 68px;
@@ -173,7 +211,7 @@ body {
     padding: 0 var(--sp-3) var(--sp-4);
 }
 
-/* Fixed height = ITEM_HEIGHT in widget.js — the virtual list positions rows purely by
+/* Fixed height = ROW in geometry.js — the virtual list positions rows purely by
    arithmetic on that constant, so the two must not drift. */
 .history-item {
     height: 38px;
@@ -232,15 +270,15 @@ body {
     font-size: var(--fs-sm);
 }
 
-/* Trailing slot, fixed width so swapping the timestamp for the buttons on hover doesn't
-   re-flow the text. The old markup solved that with an opaque gradient plate that slid
-   over the content instead. */
+/* Trailing slot: the timestamp, or on hover the buttons. The buttons are wider, so the
+   hovered row's text is clipped ~30px earlier; its start doesn't move and the tooltip has
+   the rest. Reserving their full width on every row would cost all of them that text. */
 .row-trail {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    width: 66px;
+    min-width: 66px;
 }
 
 .history-item-meta {
@@ -269,12 +307,12 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
     padding: 0;
     border: none;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
@@ -283,8 +321,8 @@ body {
 }
 
 .action-btn svg {
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
 }
 
 .action-btn:hover {
@@ -294,6 +332,11 @@ body {
 
 .action-btn.star-btn.active {
     color: var(--warning);
+}
+
+/* Set apart: a slip off Copy must not delete. */
+.action-btn.del {
+    margin-left: var(--sp-4);
 }
 
 .action-btn.del:hover {
@@ -308,14 +351,55 @@ body {
     color: var(--text-tertiary);
 }
 
+/* Listenin üstüne biniyor: çıkıp giderken satırlar kaymasın. */
+.undo-bar {
+    position: absolute;
+    left: var(--sp-4);
+    right: var(--sp-4);
+    bottom: var(--sp-4);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 38px;
+    padding: 0 var(--sp-3) 0 var(--sp-5);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-md);
+    font-size: var(--fs-sm);
+}
+
+.undo-bar[hidden] {
+    display: none;
+}
+
+.undo-btn {
+    height: 28px;
+    padding: 0 var(--sp-5);
+    border: none;
+    border-radius: var(--r-sm);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: var(--fw-semibold);
+    cursor: pointer;
+    transition: box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.undo-btn:hover {
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
 /* ── Tooltips ───────────────────────────────────────────────────────────────── */
 /* Neither of these can use the native title attribute: Chromium draws that in its own OS
    window at the normal level, while this widget is pinned to the screen-saver level — so
    the tooltip renders BEHIND the widget and is never readable. */
 .history-tooltip,
 .btn-tooltip {
-    position: fixed;
+    position: absolute;
     z-index: 1000;
+    width: max-content;
     overflow: hidden;
     padding: var(--sp-4) var(--sp-5);
     border: 1px solid var(--border-default);

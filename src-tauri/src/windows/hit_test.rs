@@ -16,13 +16,16 @@
 //! davranış birebir aynı.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use tauri::Manager;
 
+use crate::platform::{self, Client};
+
 /// Bir pencerenin tıklanabilir yüzeyi. Koordinatlar CSS pikseli (renderer'ın
-/// `getBoundingClientRect()` uzayı); zoom burada hesaba katılıyor.
-#[derive(Clone, Debug, serde::Deserialize)]
+/// `getBoundingClientRect()` uzayı); sayfa başka bir birim kullanıyorsa bkz. [`Entry::dpr`].
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum HitArea {
     /// Yuvarlak düğme.
@@ -46,10 +49,17 @@ impl HitArea {
     }
 }
 
+/// `(x, y)`deki imleç, köşesi `(left, top)`ta duran ve bir pikseli `unit` birim tutan
+/// pencerenin yüzeylerinden birinin üstünde mi?
+fn hits(areas: &[HitArea], (x, y): (f64, f64), (left, top): (f64, f64), unit: f64) -> bool {
+    areas.iter().any(|a| a.contains((x - left) / unit, (y - top) / unit))
+}
+
+#[derive(Clone)]
 struct Entry {
     areas: Vec<HitArea>,
-    /// İçerik zoom'u (`set_zoom`). Widget ölçek ayarıyla büyüyor.
-    zoom: f64,
+    /// Alanların bir pikseli kaç fiziksel piksel. `None`: pencerenin kendi ölçeği.
+    dpr: Option<f64>,
     /// Yüzeye YENİ girildiğinde çağrılacak mı? (Hızlı Yapıştır'ın hedef uygulamayı
     /// hatırlaması buna bağlı — bkz. `platform::note_front_app`.)
     note_front_app: bool,
@@ -70,56 +80,103 @@ struct Entry {
     /// kayıtta 0 / 1. Kayıt `windows::capture::create`'deki `clear()` ile silindiği
     /// için kanı da kayıtla birlikte gidiyor ve ilk tur gerçek durumu uyguluyor.
     applied: Option<bool>,
+    #[cfg(target_os = "windows")]
+    hwnd: isize,
 }
 
 #[derive(Default)]
-pub struct Registry(Mutex<HashMap<String, Entry>>, std::sync::Condvar);
-
-/// Bir turluk anlık görüntü: kilit TUTULURKEN alınıyor, tur boyunca kilitsiz
-/// kullanılıyor (imleç yoklaması ve pencere sorguları kilit altında yapılmamalı).
-struct Snapshot {
-    label: String,
-    areas: Vec<HitArea>,
-    zoom: f64,
-    note_front_app: bool,
-    applied: Option<bool>,
+struct Entries {
+    map: HashMap<String, Entry>,
+    /// Son turdan beri değişen bir kayıt var: imleç kıpırdamasa da tur atılsın.
+    changed: bool,
 }
+
+#[derive(Default)]
+pub struct Registry(Mutex<Entries>, Condvar);
 
 /// Renderer geometrisini bildirdi.
 pub fn set_areas(
-    app: &tauri::AppHandle,
-    label: &str,
+    window: &tauri::WebviewWindow,
     areas: Vec<HitArea>,
-    zoom: f64,
+    dpr: Option<f64>,
     note_front_app: bool,
 ) {
+    let app = window.app_handle();
     let reg = app.state::<Registry>();
+    #[cfg(target_os = "windows")]
+    let hwnd = platform::windows::hwnd_of(window).map_or(0, |h| h.0 as isize);
     {
-        let mut map = reg.0.lock().unwrap();
+        let mut entries = reg.0.lock().unwrap();
+        let old = entries.map.get(window.label());
+        // Sayfa her fare hareketinde bildiriyor, alanlar ise çoğunlukla aynı.
+        if old.is_some_and(|e| e.areas == areas && e.dpr == dpr) {
+            return;
+        }
         // Aynı pencere geometrisini yeniden bildiriyorsa kanıyı koru; kayıt
         // silinmişse (yeni pencere, bkz. `Entry::applied`) `None` kalır ve ilk tur
         // gerçek durumu uygular.
-        let applied = map.get(label).and_then(|e| e.applied);
-        map.insert(
-            label.to_string(),
-            Entry { areas, zoom: if zoom > 0.0 { zoom } else { 1.0 }, note_front_app, applied },
+        let applied = old.and_then(|e| e.applied);
+        entries.map.insert(
+            window.label().to_string(),
+            Entry {
+                areas,
+                dpr,
+                note_front_app,
+                applied,
+                #[cfg(target_os = "windows")]
+                hwnd,
+            },
         );
+        entries.changed = true;
     }
-    // İzleyici kayıt boşken condvar'da uyuyor — uyandır.
     reg.1.notify_all();
     start_tracker(app);
 }
 
 pub fn clear(app: &tauri::AppHandle, label: &str) {
-    app.state::<Registry>().0.lock().unwrap().remove(label);
+    app.state::<Registry>().0.lock().unwrap().map.remove(label);
 }
 
 /// Pencerenin geçirgenliği buranın DIŞINDA değiştirildi: kanı düşsün ki izleyici bir
 /// sonraki turda gerçek durumu yeniden uygulasın (bkz. [`Entry::applied`]).
 #[cfg(target_os = "windows")]
 pub fn invalidate(app: &tauri::AppHandle, label: &str) {
-    if let Some(e) = app.state::<Registry>().0.lock().unwrap().get_mut(label) {
+    let reg = app.state::<Registry>();
+    let mut entries = reg.0.lock().unwrap();
+    if let Some(e) = entries.map.get_mut(label) {
         e.applied = None;
+        entries.changed = true;
+        reg.1.notify_all();
+    }
+}
+
+/// İmleç, [`client`] ile aynı uzayda.
+#[cfg(target_os = "windows")]
+fn cursor(_app: &tauri::AppHandle) -> Option<(f64, f64)> {
+    platform::cursor_pos()
+}
+
+#[cfg(target_os = "windows")]
+fn client(_app: &tauri::AppHandle, _label: &str, e: &Entry) -> Client {
+    platform::windows::client_of(e.hwnd)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn cursor(app: &tauri::AppHandle) -> Option<(f64, f64)> {
+    crate::geom::cursor_position(app)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn client(app: &tauri::AppHandle, label: &str, _e: &Entry) -> Client {
+    let Some(window) = app.get_webview_window(label) else { return Client::Gone };
+    if !window.is_visible().unwrap_or(false) {
+        return Client::Hidden;
+    }
+    match (window.inner_position(), window.scale_factor()) {
+        (Ok(p), Ok(sf)) => {
+            Client::Shown { x: p.x as f64 / sf, y: p.y as f64 / sf, scale: 1.0 }
+        }
+        _ => Client::Hidden,
     }
 }
 
@@ -127,129 +184,123 @@ pub fn invalidate(app: &tauri::AppHandle, label: &str) {
 ///
 /// ## Boşta maliyet
 ///
-/// 30 ms fare hareketini takip edecek kadar sık — ama Electron'da hiç yoklama YOKTU:
-/// OS `mousemove`u itiyordu ve fare durunca hiçbir şey olmuyordu. Yoklama modelinde
-/// bunun karşılığı iki kademeli:
+/// Electron'da yoklama yoktu, `mousemove`u OS itiyordu. Karşılığı:
 ///
-/// * **Kayıt boşken** (widget kapalı, kaydedici yok) thread bir condvar'da UYUYOR —
-///   sıfır uyanma. Boşuna dönen bir `sleep(30ms)` döngüsü değil.
-/// * **İmleç kıpırdamadığında** pencere başına konum/ölçek sorguları atlanıyor;
-///   bunlar pencere sunucusuna gidiyor ve turun pahalı kısmı onlar.
+/// * **Kayıt boşken** (widget kapalı, kaydedici yok) thread uyuyor, hiç uyanmıyor.
+/// * **İmleç kıpırdamadığında** yalnız imlecin yeri soruluyor. Pencereler, imleç ya da bir
+///   sayfanın bildirdiği alanlar değişince soruluyor; bir de [`RECHECK`]te bir, çünkü imleç
+///   sabitken PENCERE hareket edebiliyor.
+/// * **İmleç bir süredir duruyorsa** yoklama da seyrekleşiyor.
 ///
-/// Kısa devre SÜRESİZ değil: imleç sabitken PENCERE hareket edebilir (widget sürüklemesi,
-/// kaydedici araç çubuğu) ve o durumda geçirgenlik bayatlar. Bu yüzden en fazla
-/// `FULL_CHECK_EVERY` tur atlanıyor, sonra tam kontrol zorlanıyor.
+/// Windows'ta bütün sorgular bu thread'de, doğrudan Win32'den. Tauri'ninkiler her birinde ana
+/// thread'e ileti atıp cevabını bekliyor; turda dokuz tane oluyordu ve fare dururken bile bir
+/// çekirdeğin %2,3'ünü yakıyordu (24 saatlik kurulu sürümde ölçüldü).
 fn start_tracker(app: &tauri::AppHandle) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     if RUNNING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let handle = app.clone();
+    let app = app.clone();
     std::thread::Builder::new()
         .name("copyboard-hit-test".into())
         .spawn(move || {
-            /// İmleç sabitken en fazla bu kadar tur atlanır (~300 ms).
-            const FULL_CHECK_EVERY: u32 = 10;
-
-            let mut last_cursor: Option<(f64, f64)> = None;
-            let mut skipped: u32 = 0;
+            let mut last: Option<(f64, f64)> = None;
+            let mut moved = Instant::now();
+            let mut checked: Option<Instant> = None;
             loop {
-                let entries: Vec<Snapshot> = {
-                    let reg = handle.state::<Registry>();
-                    let mut map = reg.0.lock().unwrap();
-                    // Kayıt boşsa bir sonraki `register()`e kadar uyu.
-                    while map.is_empty() {
-                        last_cursor = None;
-                        map = reg.1.wait(map).unwrap();
-                    }
-                    map.iter()
-                        .map(|(l, e)| Snapshot {
-                            label: l.clone(),
-                            areas: e.areas.clone(),
-                            zoom: e.zoom,
-                            note_front_app: e.note_front_app,
-                            applied: e.applied,
-                        })
-                        .collect()
-                };
-
-                std::thread::sleep(std::time::Duration::from_millis(30));
-
                 // Her tur kendi pool'unda — bkz. `platform::autoreleasepool` (3 GB sızıntı).
-                let cursor = crate::platform::autoreleasepool(|| crate::geom::cursor_position(&handle));
-                if cursor == last_cursor && skipped < FULL_CHECK_EVERY {
-                    skipped += 1;
-                    continue;
+                let cursor = platform::autoreleasepool(|| cursor(&app));
+                let now = Instant::now();
+                if cursor != last {
+                    (last, moved, checked) = (cursor, now, None);
                 }
-                last_cursor = cursor;
-                skipped = 0;
-                crate::platform::autoreleasepool(|| {
-                    for Snapshot { label, areas, zoom, note_front_app: note, applied } in entries {
-                        let Some(window) = handle.get_webview_window(&label) else {
-                            // Kaydı silmek kanıyı da siliyor: `applied` kaydın içinde.
-                            clear(&handle, &label);
-                            continue;
-                        };
-                        if !window.is_visible().unwrap_or(false) {
-                            continue;
-                        }
-                        let over = cursor
-                            .and_then(|(cx, cy)| {
-                                // İSTEMCİ alanının kökeni, dış çerçevenin değil: renderer'ın
-                                // CSS koordinatları buradan başlıyor. Windows'ta gölgeli
-                                // çerçevesiz pencerelerde dış dikdörtgen 8 px sola/1 px yukarı
-                                // taşıyor; `outer_position` ile alanlar o kadar kayıyordu.
-                                let pos = window.inner_position().ok()?;
-                                let sf = window.scale_factor().ok()?;
-                                // Pencereye göreli MANTIKSAL konum → CSS pikseli (zoom'a bölünür)
-                                let x = (cx - pos.x as f64 / sf) / zoom;
-                                let y = (cy - pos.y as f64 / sf) / zoom;
-                                Some(areas.iter().any(|a| a.contains(x, y)))
-                            })
-                            .unwrap_or(false);
+                if checked.is_none_or(|at| now - at >= RECHECK) {
+                    platform::autoreleasepool(|| check(&app, cursor));
+                    checked = Some(now);
+                }
 
-                        let ignore = !over;
-                        if applied == Some(ignore) {
-                            continue;
-                        }
-
-                        if let Err(e) = window.set_ignore_cursor_events(ignore) {
-                            log::warn!("{label}: tıklama geçirgenliği ayarlanamadı: {e}");
-                            continue;
-                        }
-                        // Kanıyı UYGULADIKTAN sonra yaz. Kayıt bu arada silinmiş olabilir
-                        // (pencere kapandı, yeni oturum) — o zaman dokunma, yoksa taze
-                        // kaydın kanısını eski pencerenin durumuyla kirletiriz.
-                        if let Some(e) = handle.state::<Registry>().0.lock().unwrap().get_mut(&label) {
-                            e.applied = Some(ignore);
-                        }
-                        // Yakalama overlay'i INFO seviyesinde: sürüm derlemesinde DEBUG
-                        // yazılmıyor ve "fare hiçbir şey yapmıyor" bildirimlerinde tam da
-                        // bu satır gerekiyordu. Widget gibi diğerleri DEBUG'da kalıyor —
-                        // onlar sürekli geçirgenlik değiştiriyor, günlüğü doldururlardı.
-                        if label.starts_with(crate::windows::capture::PREFIX) {
-                            log::info!(
-                                "{label}: {} (isabet alanı sayısı: {})",
-                                if ignore { "GEÇİRGEN — fare olayları alta geçiyor" } else { "tıklanabilir" },
-                                areas.len()
-                            );
-                        } else {
-                            log::debug!(
-                                "{label}: {}",
-                                if ignore { "geçirgen" } else { "tıklanabilir" }
-                            );
-                        }
-                        // İmleç yüzeye YENİ indi: hâlâ ön uygulama DEĞİLİZ, yani bu,
-                        // kullanıcının hangi uygulamada yazdığını görebileceğimiz son an.
-                        if !ignore && note {
-                            crate::platform::note_front_app();
-                        }
-                    }
-                });
+                let reg = app.state::<Registry>();
+                let entries = reg.0.lock().unwrap();
+                let mut entries = if entries.map.is_empty() {
+                    checked = None;
+                    reg.1.wait_while(entries, |e| e.map.is_empty()).unwrap()
+                } else {
+                    let pause = pause(cursor.is_some(), now - moved);
+                    reg.1.wait_timeout_while(entries, pause, |e| !e.changed).unwrap().0
+                };
+                if std::mem::take(&mut entries.changed) {
+                    checked = None;
+                }
             }
         })
         .expect("hit-test thread'i başlatılamadı");
+}
+
+/// İmleç dururken pencerelere en geç bu kadar arayla yeniden bakılıyor.
+const RECHECK: Duration = Duration::from_millis(300);
+
+/// İki yoklama arası. `still`: imleç ne zamandır duruyor.
+fn pause(readable: bool, still: Duration) -> Duration {
+    Duration::from_millis(match still {
+        _ if !readable => 500, // ekran kilitli
+        still if still > Duration::from_secs(2) => 100,
+        _ => 30, // fareyi izleyecek kadar sık
+    })
+}
+
+fn check(app: &tauri::AppHandle, cursor: Option<(f64, f64)>) {
+    let reg = app.state::<Registry>();
+    // Kilit yalnız kopya alınırken tutuluyor; pencere sorguları kilit altında yapılmamalı.
+    let entries = reg.0.lock().unwrap().map.clone();
+    for (label, e) in entries {
+        // İSTEMCİ alanının kökeni, dış çerçevenin değil: renderer'ın CSS koordinatları
+        // buradan başlıyor. Windows'ta gölgeli çerçevesiz pencerelerde dış dikdörtgen 8 px
+        // sola/1 px yukarı taşıyor.
+        let (corner, scale) = match client(app, &label, &e) {
+            Client::Gone => {
+                clear(app, &label);
+                continue;
+            }
+            Client::Hidden => continue,
+            Client::Shown { x, y, scale } => ((x, y), scale),
+        };
+        let over = cursor.is_some_and(|c| hits(&e.areas, c, corner, e.dpr.unwrap_or(scale)));
+        let ignore = !over;
+        if e.applied == Some(ignore) {
+            continue;
+        }
+
+        let Some(window) = app.get_webview_window(&label) else { continue };
+        if let Err(e) = window.set_ignore_cursor_events(ignore) {
+            log::warn!("{label}: tıklama geçirgenliği ayarlanamadı: {e}");
+            continue;
+        }
+        // Kanıyı UYGULADIKTAN sonra yaz. Kayıt bu arada silinmiş olabilir
+        // (pencere kapandı, yeni oturum) — o zaman dokunma, yoksa taze
+        // kaydın kanısını eski pencerenin durumuyla kirletiriz.
+        if let Some(e) = reg.0.lock().unwrap().map.get_mut(&label) {
+            e.applied = Some(ignore);
+        }
+        // Yakalama overlay'i INFO seviyesinde: sürüm derlemesinde DEBUG
+        // yazılmıyor ve "fare hiçbir şey yapmıyor" bildirimlerinde tam da
+        // bu satır gerekiyordu. Widget gibi diğerleri DEBUG'da kalıyor —
+        // onlar sürekli geçirgenlik değiştiriyor, günlüğü doldururlardı.
+        if label.starts_with(crate::windows::capture::PREFIX) {
+            log::info!(
+                "{label}: {} (isabet alanı sayısı: {})",
+                if ignore { "GEÇİRGEN — fare olayları alta geçiyor" } else { "tıklanabilir" },
+                e.areas.len()
+            );
+        } else {
+            log::debug!("{label}: {}", if ignore { "geçirgen" } else { "tıklanabilir" });
+        }
+        // İmleç yüzeye YENİ indi: hâlâ ön uygulama DEĞİLİZ, yani bu,
+        // kullanıcının hangi uygulamada yazdığını görebileceğimiz son an.
+        if !ignore && e.note_front_app {
+            platform::note_front_app();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -284,7 +335,22 @@ mod tests {
 
     #[test]
     fn bos_alan_listesi_hicbir_yeri_kapsamiyor() {
-        let areas: Vec<HitArea> = Vec::new();
-        assert!(!areas.iter().any(|a| a.contains(5.0, 5.0)));
+        assert!(!hits(&[], (5.0, 5.0), (0.0, 0.0), 1.0));
+    }
+
+    #[test]
+    fn alanlar_pencerenin_kosesine_ve_olcegine_gore() {
+        // %150 ekranda, köşesi (300, 200)de duran pencerede ortası (100, 40) olan düğme.
+        let areas = [HitArea::Circle { cx: 100.0, cy: 40.0, r: 24.0 }];
+        let at = |x: f64, y: f64| hits(&areas, (x, y), (300.0, 200.0), 1.5);
+        assert!(at(450.0, 260.0), "ortası");
+        assert!(at(450.0 + 35.0, 260.0) && !at(450.0 + 37.0, 260.0), "yarıçap 36 fiziksel piksel");
+    }
+
+    #[test]
+    fn yoklama_imlec_durunca_seyrekliyor() {
+        let ms = |readable, still| pause(readable, Duration::from_millis(still)).as_millis();
+        assert_eq!((ms(true, 0), ms(true, 1900), ms(true, 2100)), (30, 30, 100));
+        assert_eq!(ms(false, 0), 500, "ekran kilitliyken imleç okunamıyor");
     }
 }

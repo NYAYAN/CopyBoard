@@ -288,12 +288,17 @@ pub fn run(h: tauri::AppHandle) {
         let ms = move || t0.elapsed().as_secs_f64() * 1000.0;
         let mut drag_id = 7_000_000u64;
         let mut move_to = |x: f64, y: f64| {
+            use crate::windows::widget;
             drag_id += 1;
-            let v = store.get_value("widgetPos");
-            let cx = v.as_ref().and_then(|v| v.get("x")).and_then(|x| x.as_f64()).unwrap_or(x);
-            let cy = v.as_ref().and_then(|v| v.get("y")).and_then(|y| y.as_f64()).unwrap_or(y);
-            crate::windows::widget::handle_action(&h, "drag", Some(serde_json::json!({ "x": x - cx, "y": y - cy, "id": drag_id })));
-            crate::windows::widget::handle_action(&h, "drag-end", Some(serde_json::json!({ "id": drag_id })));
+            let act = |action: &str| widget::handle_action(&h, action, Some(serde_json::json!({ "id": drag_id })));
+            let (bx, by, side) = widget::debug_button_rect(&h);
+            // İlk olay imleci düğmenin ORTASINDA görsün: tutma farkı orada ölçülüyor.
+            for p in [(bx + side / 2.0, by + side / 2.0), ((x + btn / 2.0) * sc, (y + btn / 2.0) * sc)] {
+                *widget::DEBUG_CURSOR.lock().unwrap() = Some(p);
+                act("drag");
+                crate::qa::on_main(&h, |_| ());
+            }
+            act("drag-end");
         };
         // Gerçek tıklama yolu: renderer'ın `click` işleyicisi (daire içi denetimi dahil).
         let click = || {

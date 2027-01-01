@@ -22,7 +22,7 @@ use tauri::Manager;
 use crate::state::AppState;
 
 /// Adımı ana thread'de çalıştırır ve dönmesini bekler.
-fn on_main<T: Send + 'static>(app: &tauri::AppHandle, f: impl FnOnce(&tauri::AppHandle) -> T + Send + 'static) -> Option<T> {
+pub(crate) fn on_main<T: Send + 'static>(app: &tauri::AppHandle, f: impl FnOnce(&tauri::AppHandle) -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = mpsc::channel();
     let h = app.clone();
     if app.run_on_main_thread(move || { let _ = tx.send(f(&h)); }).is_err() {

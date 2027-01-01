@@ -4,30 +4,21 @@ use tauri::Manager;
 
 use crate::state::AppState;
 
-/// Renderer, tıklanabilir yüzeylerinin geometrisini bildiriyor. Hit-test Rust'ta
-/// yapılıyor çünkü Tauri'nin `set_ignore_cursor_events`'inde `forward` yok ve
-/// geçirgen bir pencere macOS'ta hiç mousemove almıyor (bkz. `windows/widget.rs`).
 /// Bir pencere tıklanabilir yüzeylerinin geometrisini bildiriyor.
 ///
 /// Hit-test ana süreçte yapılıyor: Tauri'nin `set_ignore_cursor_events`'inde `forward`
 /// yok ve geçirgen bir pencere macOS'ta hiç mousemove almıyor (BULGU F5-d).
+///
+/// `dpr`: alanların bir pikseli kaç fiziksel piksel; verilmezse pencerenin kendi ölçeği.
 #[tauri::command]
 pub fn set_hit_areas(
-    app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     areas: Vec<crate::windows::hit_test::HitArea>,
-    zoom: Option<f64>,
+    dpr: Option<f64>,
     note_front_app: Option<bool>,
 ) {
-    let label = window.label();
-    // Widget'ın zoom'u ve "ön uygulamayı hatırla" davranışı ayarlardan geliyor —
-    // renderer'ın bildirdiğine güvenmek yerine burada belirleniyor.
-    let (zoom, note) = if label == crate::windows::widget::LABEL {
-        (crate::windows::widget::scale(&app), true)
-    } else {
-        (zoom.unwrap_or(1.0), note_front_app.unwrap_or(false))
-    };
-    crate::windows::hit_test::set_areas(&app, label, areas, zoom, note);
+    let note = note_front_app.unwrap_or(false) || window.label() == crate::windows::widget::LABEL;
+    crate::windows::hit_test::set_areas(&window, areas, dpr, note);
 }
 
 #[tauri::command]

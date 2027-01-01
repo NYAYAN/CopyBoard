@@ -127,6 +127,45 @@ pub fn delete(app: &tauri::AppHandle, id: &str) {
     }
 }
 
+/// Silinen kaydı eski yerine koyar.
+///
+/// Yeri komşularıyla tarif ediliyor, sıra numarasıyla değil: arada yeni bir şey
+/// kopyalandıysa numaralar kayıyor.
+pub fn restore(app: &tauri::AppHandle, item: Value, above: Option<&str>, below: Option<&str>) {
+    let state = app.state::<AppState>();
+    let max = state.settings().max_items().max(1) as usize;
+    if restore_in_store(&state.store, item, above, below, max) {
+        broadcast(app);
+    }
+}
+
+/// Saf hâl — `AppHandle` olmadan test edilebilsin diye ayrı. Geri konduysa `true`.
+fn restore_in_store(
+    store: &Store,
+    item: Value,
+    above: Option<&str>,
+    below: Option<&str>,
+    max: usize,
+) -> bool {
+    let mut restored = false;
+    store.update_now("history", Vec::<Value>::new(), |items: &mut Vec<Value>| {
+        // İçerik bu arada yeniden kopyalandıysa zaten başta duruyor.
+        let content = content_of(&item);
+        if content.is_none() || items.iter().any(|i| content_of(i) == content) {
+            return false;
+        }
+        let find = |id: Option<&str>| {
+            id.and_then(|id| items.iter().position(|i| i.get("id").and_then(|v| v.as_str()) == Some(id)))
+        };
+        let at = find(below).or(find(above).map(|i| i + 1)).unwrap_or(items.len());
+        items.insert(at, item);
+        items.truncate(max);
+        restored = true;
+        true
+    });
+    restored
+}
+
 pub fn clear(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     state.store.set_now("history", Vec::<Value>::new());
@@ -389,6 +428,41 @@ mod tests {
         let s = store();
         add_pure(&s, &turkce, 50);
         assert_eq!(history(&s).len(), 1, "Electron'da geçen Türkçe metin reddedildi");
+    }
+
+    #[test]
+    fn silinen_kayit_eski_yerine_donuyor() {
+        let s = store();
+        let contents = |s: &Store| -> Vec<String> {
+            history(s).iter().map(|i| content_of(i).unwrap().to_string()).collect()
+        };
+        let id = |v: &Value| v["id"].as_str().unwrap().to_string();
+        for c in ["d", "c", "b", "a"] {
+            add_pure(&s, c, 50);
+        }
+        let all = history(&s);
+
+        // Ortadaki, en üstteki ve en alttaki; arada yeni bir kopya gelmiş olsa da.
+        for (i, expected) in [(1, "yeni a b c d"), (0, "yeni a b c d"), (3, "yeni a b c d")] {
+            s.set("history", &all);
+            let item = all[i].clone();
+            s.update_now("history", Vec::new(), |v: &mut Vec<Value>| { v.remove(i); true });
+            add_pure(&s, "yeni", 50);
+            let above = i.checked_sub(1).map(|j| id(&all[j]));
+            let below = all.get(i + 1).map(&id);
+            assert!(restore_in_store(&s, item.clone(), above.as_deref(), below.as_deref(), 50));
+            assert_eq!(contents(&s).join(" "), expected);
+            assert_eq!(id(&history(&s)[i + 1]), id(&item), "kayıt kimliğiyle dönmeli");
+            // İkinci kez geri almak kopya üretmiyor.
+            assert!(!restore_in_store(&s, item, above.as_deref(), below.as_deref(), 50));
+        }
+
+        // Tek kayıt silinmişse komşusu yok; sınır da aşılmıyor.
+        s.set("history", Vec::<Value>::new());
+        assert!(restore_in_store(&s, all[0].clone(), None, None, 50));
+        assert!(restore_in_store(&s, all[1].clone(), None, Some(&id(&all[0])), 1));
+        assert_eq!(contents(&s), ["b"]);
+        assert!(!restore_in_store(&s, json!({ "id": "x" }), None, None, 50), "içeriksiz kayıt");
     }
 
     #[test]

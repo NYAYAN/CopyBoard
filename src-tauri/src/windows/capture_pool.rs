@@ -441,7 +441,7 @@ fn rebuild_on_crash(app: &tauri::AppHandle, window: &WebviewWindow) {
 
 /// Süreç neden gitti? Sahadan gelen günlükte sürücü hatasını bellek yetersizliğinden ayıran
 /// tek ipucu.
-fn exit_details(args: &ICoreWebView2ProcessFailedEventArgs) -> String {
+pub(super) fn exit_details(args: &ICoreWebView2ProcessFailedEventArgs) -> String {
     let (mut reason, mut code) = (COREWEBVIEW2_PROCESS_FAILED_REASON::default(), 0);
     let read = args.cast::<ICoreWebView2ProcessFailedEventArgs2>().and_then(|args| unsafe {
         args.Reason(&mut reason)?;

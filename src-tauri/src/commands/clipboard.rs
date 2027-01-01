@@ -28,8 +28,13 @@ pub fn write_and_record(app: &tauri::AppHandle, text: &str) {
 
 /// Bir satır seçmek "bunu ver ve yoldan çekil" demektir — pencere gizlenir.
 #[tauri::command]
-pub async fn copy_item(app: tauri::AppHandle, text: String) {
+pub async fn copy_item(app: tauri::AppHandle, window: tauri::WebviewWindow, text: String) {
     write_and_record(&app, &text);
+    // Widget'a tıklamak klavyeyi ona geçiriyor, widget da yerinde kalıyor: kullanıcı seçtiğini
+    // yazdığı yere hemen yapıştırabilsin.
+    if window.label() == crate::windows::widget::LABEL {
+        crate::windows::widget::give_focus_back(&app);
+    }
     crate::windows::main_window::hide(&app);
 }
 
@@ -43,6 +48,17 @@ pub async fn copy_text(app: tauri::AppHandle, text: String) {
 #[tauri::command]
 pub async fn delete_history_item(app: tauri::AppHandle, id: String) {
     history::delete(&app, &id);
+}
+
+/// Silmeyi geri alır. `above`, `below`: silinirken üstünde ve altında duran kayıtlar.
+#[tauri::command]
+pub async fn restore_history_item(
+    app: tauri::AppHandle,
+    item: Value,
+    above: Option<String>,
+    below: Option<String>,
+) {
+    history::restore(&app, item, above.as_deref(), below.as_deref());
 }
 
 #[tauri::command]

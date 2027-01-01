@@ -365,6 +365,25 @@ pub fn note_front_app() {
     windows::paste::note_front_app();
 }
 
+/// Öndeki hâlâ `from` ise klavyeyi ondan önceki pencereye bırakır.
+///
+/// `own`: açık duran normal penceremiz. Önceki pencere o da olabilir; o zaman başka bir
+/// uygulama onun önüne fırlamamalı.
+pub fn give_focus_back(from: &tauri::WebviewWindow, own: Option<&tauri::WebviewWindow>) {
+    #[cfg(target_os = "windows")]
+    windows::give_focus_back(from, own);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = from;
+        // Hangisinin önce geldiği burada bilinmiyor; penceremiz açıksa dokunma.
+        if own.is_none() {
+            macos::paste::give_focus_back();
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = (from, own);
+}
+
 /// Yapıştırma için gereken izin var mı? macOS dışında her zaman `true`.
 pub fn can_paste(prompt: bool) -> bool {
     #[cfg(target_os = "macos")]
@@ -392,6 +411,14 @@ pub fn install_power_observers(app: &tauri::AppHandle) {
 // ⚠ KOORDİNAT UZAYI platforma göre değişiyor ve çağıran taraf bunu bilmek zorunda:
 // Windows'ta `GetCursorPos` FİZİKSEL piksel, macOS'ta `CGEvent` MANTIKSAL nokta
 // veriyor. [`screen_rect`] dönüşümü tek yerde tutuyor.
+
+/// Bir pencerenin istemci alanı, imleçle aynı uzayda.
+pub enum Client {
+    Gone,
+    Hidden,
+    /// `scale`: pencerenin bir mantıksal pikseli o uzayda kaç birim.
+    Shown { x: f64, y: f64, scale: f64 },
+}
 
 /// İmlecin ekran konumu — platformun kendi uzayında (bkz. yukarıdaki uyarı).
 pub fn cursor_pos() -> Option<(f64, f64)> {

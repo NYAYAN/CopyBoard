@@ -301,6 +301,7 @@
         copyItem: (text) => send('copy_item', { text }),
         copyText: (text) => send('copy_text', { text }),
         deleteHistoryItem: (id) => send('delete_history_item', { id }),
+        restoreHistoryItem: (item, above, below) => send('restore_history_item', { item, above, below }),
         clearHistory: () => send('clear_history'),
         addToFavorites: (item) => send('add_to_favorites', { item }),
         removeFromFavorites: (id) => send('remove_from_favorites', { id }),
@@ -320,11 +321,11 @@
         setColorShortcut: (s) => send('set_shortcut', { key: 'color', accelerator: s }),
         setScrollShortcut: (s) => send('set_shortcut', { key: 'scroll', accelerator: s }),
         setPasteShortcut: (s) => send('set_shortcut', { key: 'paste', accelerator: s }),
-        setShortcutEnabled: (key, enabled) => send('set_shortcut_enabled', { key, enabled: !!enabled }),
         setFullShortcut: (s) => send('set_shortcut', { key: 'full', accelerator: s }),
         setPrintScreen: (action) => ask('set_print_screen', { action }, 'off'),
         borrowPrintScreen: (borrow) => ask('borrow_print_screen', { borrow }),
         onPrintScreen: (cb) => on('print-screen-pressed', cb),
+        setShortcutEnabled: (key, enabled) => send('set_shortcut_enabled', { key, enabled: !!enabled }),
 
         // ── Ekran yakalama ──────────────────────────────────────────────────
         // Electron kareyi `webContents.send` ile İTİYORDU. Tauri'nin emit'i JSON
@@ -381,8 +382,8 @@
             return listening;
         },
         onCaptureReset: (cb) => on('capture-reset', cb),
-        notifyReady: () => {
         onSelectFull: (cb) => on('capture-select-full', cb),
+        notifyReady: () => {
             root.style.visibility = '';
             // `snip_ready` pencereyi kullanıcıya gösterir; prova bunu istemiyor.
             if (rehearsing) {
@@ -394,8 +395,8 @@
         },
         retryCapture: () => send('capture_retry'),
         claimCaptureMonitor: () => send('capture_claim_monitor'),
-        closeSnipper: () => send('snip_close'),
         selectFullUnderCursor: () => send('capture_select_full'),
+        closeSnipper: () => send('snip_close'),
 
         sendOCR: (dataUrl) => send('ocr_process', { dataUrl }),
         sendCopyImage: (dataUrl) => send('snip_copy_image', { dataUrl }),
@@ -504,13 +505,14 @@
         // Pencerenin tıklanabilir yüzeyleri. Hit-test ana süreçte yapılıyor:
         // Tauri'nin `set_ignore_cursor_events`'inde `forward` yok ve geçirgen bir
         // pencere macOS'ta hiç mousemove almıyor (BULGU F5-d).
+        // `dpr`: alanların bir pikseli kaç fiziksel piksel; yoksa pencerenin ölçeği.
         setHitAreas: (areas, opts) => send('set_hit_areas', {
             areas,
-            zoom: (opts && opts.zoom) || 1,
+            dpr: (opts && opts.dpr) || null,
             noteFrontApp: !!(opts && opts.noteFrontApp),
         }),
-        // Tauri ana süreci taraf ve yönü TEK olayla yolluyor ('widget-layout'): şekil
-        // değişimi renderer'ın onayını bekliyor (bkz. windows/widget.rs `emit_layout`).
+        // Tauri ana süreci düzeni TEK olayla yolluyor ('widget-layout'): şekil değişimi
+        // renderer'ın onayını bekliyor (bkz. windows/widget_place.rs `Layout`).
         // Ayrı olaylar Electron ana süreci için duruyor; Tauri bunları artık yollamıyor.
         onWidgetLayout: (cb) => ready(on('widget-layout', cb)),
         onWidgetSide: (cb) => on('widget-side', cb),

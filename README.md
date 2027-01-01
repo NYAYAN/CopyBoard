@@ -45,6 +45,7 @@ CopyBoard, günlük iş akışınızı hızlandırmak ve verimliliğinizi artır
   - ⬜ **Şekiller:** Kare, Daire ve Ok işaretleri ekleyin.
   - 📝 **Metin:** Görüntü üzerine notlar yazın.
   - 🌫️ **Blur (Bulanıklaştırma):** Hassas bilgileri (şifre, kimlik vb.) sansürleyin.
+  - ↩️ **Geri Al / İleri Al:** Son adımları geri alın, vazgeçerseniz geri getirin.
 - **Kopyalama & Kaydetme:** Görüntüyü direkt panoya kopyalayın (`Ctrl+C`) veya PNG olarak kaydedin.
 
 ### 📜 5. Kaydırmalı Yakalama (Scrolling Capture)
@@ -72,7 +73,10 @@ CopyBoard, günlük iş akışınızı hızlandırmak ve verimliliğinizi artır
 
 ### 🖼️ 9. Ekran Görüntüleri Galerisi
 - **Tek Yerde:** Kaydettiğiniz görüntüler uygulamanın içindeki galeride toplanır; tek veya iki sütunlu ızgara arasında geçiş yapın.
-- **Büyük Görüntüleyici:** Görüntüyü büyütün, üzerine çizin, kırpın; alttaki şeritten diğerlerine geçin.
+- **Büyük Görüntüleyici:** Görüntüyü büyütün; alttaki şeritten diğerlerine geçin.
+  - **Çizim araçları sol kenarda:** kalem, fosforlu kalem, şekiller, ok, metin, numara, bulanıklaştırma. Çizdiğinizi sonradan seçip taşıyın, rengini değiştirin ya da silin.
+  - **Resmin kendisi:** kırpın, döndürün, üstündeki yazıyı ya da bir noktanın renk kodunu kopyalayın, dosyaya kaydedin.
+  - **Üstte tut:** pencere öbür pencerelerin önünde kalır.
 - **Karşılaştırma:** `Karşılaştır`a bastıktan sonra şerit gezinmeye açık kalır: bir küçük resme tıklayınca **büyük hali sahnede açılır** (`←`/`→` ile de gezinirsiniz), beğendiğinizi **Karşılaştırmaya ekle** düğmesiyle ya da küçük resmin köşesindeki `+` ile eklersiniz — eklenenler sıra numarasıyla işaretlenir. İki ila beş resim eklenince (beşi bir ekranda okunur kalanın sonu) `Karşılaştır` yan yana koyar: hepsi **yatay** tek sırada (varsayılan), **2'li** ya da **4'lü** gösterilir, panelleri başlığından sürükleyerek sıralarsınız. Yakınlaştırma **her panel için ayrı**: bir resme tıklamak ya da üzerinde `Ctrl/Cmd`+tekerlek çevirmek yalnızca o paneli ölçekler. Araç çubuğundaki yakınlaştırma kontrolü ile `Ctrl/Cmd ±` **hepsini birlikte** aynı ölçeğe getirir.
 - **Dosyaya Erişim:** Görüntüyü panoya kopyalayın, klasörde gösterin veya galeriden silin.
 
@@ -213,6 +217,7 @@ Aşağıdaki görüntüler uygulamanın kendi arayüz kodundan üretilmiştir; i
 | `Enter` | Seçim yokken ekranın tamamını seçer, seçim varken panoya kopyalar |
 | `Cmd / Ctrl + C` | Seçili alanı panoya kopyalar |
 | `Cmd / Ctrl + Z` | Son çizimi geri alır |
+| `Cmd / Ctrl + Y` | Geri alınan çizimi geri getirir |
 | `C` | Büyütecin altındaki rengi kopyalar |
 | `ESC` | Araçtan çıkar |
 
@@ -224,6 +229,10 @@ Aşağıdaki görüntüler uygulamanın kendi arayüz kodundan üretilmiştir; i
 | `Cmd / Ctrl + +` `-` | Yakınlaştırır / uzaklaştırır |
 | `Cmd / Ctrl + 0` | Pencereye sığdırır |
 | `Cmd / Ctrl + 1` | Gerçek boyuta döner |
+| `1` … `9` | Çizim aracını seçer (soldaki sırayla) |
+| `Cmd / Ctrl + Z` / `Y` | Son çizimi geri alır / geri getirir |
+| `Delete` | Seçili çizimi siler |
+| `Cmd / Ctrl + C` / `S` | Panoya kopyalar / dosyaya kaydeder |
 | `ESC` | Bir adım geri alır (kırpma, çizim, karşılaştırma); son adımda pencereyi kapatır |
 
 ---

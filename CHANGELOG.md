@@ -1,3 +1,31 @@
+# CopyBoard v3.4.0 Release Notes
+
+Ekranın tamamı tek tuşla alınıyor, Print Screen tuşu CopyBoard'u açabiliyor; bütün ekranlar ve resim görüntüleyici yenilendi.
+
+## ✨ Yeni
+
+- **Ekranın tamamını tek tuşla alın.** `Alt+0` (Mac'te `Option+Shift+0`) seçim sormadan, farenin olduğu ekranı panoya ve Ekran Görüntüleri'ne koyuyor. Seçim ekranında da "Tüm ekran" düğmesi var; Enter aynı işi görüyor.
+- **Print Screen tuşu CopyBoard'u açabiliyor (Windows).** Ayarlar → Kısayollar → "Print Screen tuşu" ile tuşu Çizim moduna ya da Tüm ekrana verebilirsiniz. Tuşu normalde Windows kullandığı için önce soruluyor; istediğiniz an geri verebilirsiniz.
+- **Bütün ekranlar yenilendi.** Seçim çerçevesi açık ve koyu her zeminde görünüyor. Araç çubuğunda renkler ve kalınlık açılır listede, Kopyala ile Kaydet'in adı yazıyor.
+- **Resim görüntüleyicide çizim araçları hep elinizin altında.** Sol kenarda duruyorlar; fosforlu kalem ve numara eklendi. Çizdiğinizi sonradan seçip taşıyabilir, rengini değiştirebilir, silebilirsiniz.
+- **Görüntüleyiciden çıkmadan daha çok iş.** Resmi kırpın, döndürün, üstündeki yazıyı ya da bir noktanın renk kodunu kopyalayın, dosyaya kaydedin. "Üstte tut" pencereyi öbürlerinin önünde bırakıyor.
+- **İleri al.** Geri aldığınız çizim `Ctrl+Y` (Mac'te `Cmd+Y`) ile geri geliyor; seçim ekranında da, görüntüleyicide de.
+- **Yüzen araçta sildiğinizi geri alın.** Listeden bir şey silince altta kısa süre "Silindi · Geri Al" duruyor.
+
+## 🐛 Düzeltmeler
+
+- **Parolalar geçmişe girmiyor.** Parola yöneticisinden kopyalanan parola, çok kısa bir an yüzünden nadiren geçmişe düşebiliyordu.
+- **Yüzen araç boyutu değişince yerinden kayıyordu.** Artık olduğu yerde büyüyüp küçülüyor, ekrandan taşmıyor.
+- **Yüzen araç boşta da işlemci kullanıyordu (Windows).**
+- **Ekran çıkarılıp takılınca yüzen araç eski yerini unutuyordu.** Takılı kalan ekrana geçiyor, öteki geri gelince yerine dönüyor.
+- **Yüzen aracın listesi kendiliğinden başa atlıyordu.** Bir satır silinince ya da yeni bir şey kopyalanınca liste yerinde kalıyor; satırdaki düğmeler de büyüdü.
+- **Yüzen araca sağ tıklayınca tarayıcı menüsü açılıyordu.**
+- **Kaydırmalı yakalama yukarı gidiyorsa nedenini söylüyor.** Sayfanın sonundaysanız yukarı doğru topluyor; bu artık ekranda yazıyor.
+- **Simge durumundaki görüntüleyici geri gelmiyordu (Windows).** Ekran Görüntüleri'nden bir resim açınca pencere artık öne geliyor.
+- **WebView2'nin kurucusu artık kurulum dosyasının içinde (Windows).** Bu parçası olmayan bilgisayarlarda kurulum, kurucuyu internetten indirmiyor. WebView2'nin kendisini yine Microsoft'un kurucusu indiriyor.
+
+---
+
 # CopyBoard v3.3.1 Release Notes
 
 İlk ekran görüntüsünde ekranın beyaz kalması ve kaydırmalı yakalamanın eksik ya da hatalı çıkması düzeltildi.

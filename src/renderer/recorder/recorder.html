@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="../shared/tokens.css">
     <link rel="stylesheet" href="../shared/overlay-tooltip.css">
     <link rel="stylesheet" href="../shared/select.css">
+    <link rel="stylesheet" href="../shared/tools.css">
+    <link rel="stylesheet" href="../shared/capture.css">
     <link rel="stylesheet" href="recorder.css">
     <script src="../shared/api-tauri.js"></script>
     <script src="../shared/theme.js"></script>
@@ -18,66 +20,20 @@
 <body>
     <canvas id="screen-canvas"></canvas>
     <div id="overlay"></div>
-    <div id="selection-box" class="hidden">
-        <div id="dimensions-label" class="dimensions-label">0 x 0</div>
+    <div id="selection-box" class="selection-box hidden">
+        <div id="dimensions-label" class="dimensions-label">0 × 0</div>
         <div class="resize-handle nw" data-handle="nw"></div>
+        <div class="resize-handle n" data-handle="n"></div>
         <div class="resize-handle ne" data-handle="ne"></div>
-        <div class="resize-handle sw" data-handle="sw"></div>
+        <div class="resize-handle e" data-handle="e"></div>
         <div class="resize-handle se" data-handle="se"></div>
+        <div class="resize-handle s" data-handle="s"></div>
+        <div class="resize-handle sw" data-handle="sw"></div>
+        <div class="resize-handle w" data-handle="w"></div>
 
+        <!-- Before recording: quality · sound · area · record. While recording: how long, what
+             is missing from the sound, stop. The .setup dividers belong to the first. -->
         <div id="recorder-toolbar" class="toolbar">
-            <span class="toolbar-label" id="quality-label">Kalite:</span>
-            <select id="quality-select" class="toolbar-select">
-                <option value="low">Düşük (30fps)</option>
-                <option value="medium">Orta (30fps)</option>
-                <option value="high">Yüksek (60fps)</option>
-                <option value="ultra">Ultra (60fps / Yüksek Netlik)</option>
-            </select>
-            <div class="divider"></div>
-            <button class="tool-btn audio-toggle" id="btn-mic" title="Mikrofon Sesini Kaydet" aria-pressed="false">
-                <svg viewBox="0 0 24 24">
-                    <rect x="9" y="2" width="6" height="12" rx="3" />
-                    <path d="M5 11a7 7 0 0 0 14 0" stroke-linecap="round" />
-                    <line x1="12" y1="18" x2="12" y2="22" stroke-linecap="round" />
-                    <line x1="8" y1="22" x2="16" y2="22" stroke-linecap="round" />
-                    <line class="mute-slash" x1="4" y1="4" x2="20" y2="20" stroke-linecap="round" />
-                </svg>
-            </button>
-            <button class="tool-btn audio-toggle" id="btn-system-audio" title="Sistem Sesini (Bilgisayar Sesi) Kaydet"
-                aria-pressed="false">
-                <svg viewBox="0 0 24 24">
-                    <path d="M4 9v6h4l5 4V5L8 9H4z" stroke-linejoin="round" />
-                    <path d="M16 8.5a4 4 0 0 1 0 7" stroke-linecap="round" />
-                    <path d="M18.5 6a8 8 0 0 1 0 12" stroke-linecap="round" />
-                    <line class="mute-slash" x1="4" y1="4" x2="20" y2="20" stroke-linecap="round" />
-                </svg>
-            </button>
-            <div class="divider"></div>
-            <button class="tool-btn" id="btn-fullscreen" title="Tam Ekran Seç">
-                <svg viewBox="0 0 24 24">
-                    <path
-                        d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"
-                        stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-            </button>
-            <button class="tool-btn" id="btn-reset-size" title="Varsayılan Boyut (500x500)">
-                <svg viewBox="0 0 24 24">
-                    <rect x="5" y="5" width="14" height="14" rx="2" stroke="currentColor" stroke-width="2"
-                        fill="none" />
-                    <path d="M9 12h6M12 9v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-                </svg>
-            </button>
-            <button class="tool-btn" id="btn-record" title="Kaydı Başlat">
-                <svg viewBox="0 0 24 24">
-                    <circle cx="12" cy="12" r="10" />
-                    <circle cx="12" cy="12" r="3" fill="currentColor" />
-                </svg>
-            </button>
-            <button class="tool-btn danger hidden" id="btn-stop" title="Kaydı Durdur">
-                <svg viewBox="0 0 24 24">
-                    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
-                </svg>
-            </button>
             <div id="timer" class="timer hidden">00:00</div>
             <!-- Mikrofon istendi ama kayda girmiyor. Metin kayıt başlarken nedene göre değişiyor. -->
             <span id="mic-dropped" class="rec-badge hidden" role="img"
@@ -85,17 +41,69 @@
                 aria-label="Mikrofon izni verilmedi. Sistem Ayarları > Gizlilik ve Güvenlik > Mikrofon.">
                 <svg viewBox="0 0 24 24">
                     <rect x="9" y="2" width="6" height="12" rx="3" />
-                    <path d="M5 11a7 7 0 0 0 14 0" stroke-linecap="round" />
-                    <line x1="12" y1="18" x2="12" y2="22" stroke-linecap="round" />
-                    <line x1="8" y1="22" x2="16" y2="22" stroke-linecap="round" />
-                    <line x1="4" y1="4" x2="20" y2="20" stroke-linecap="round" />
+                    <path d="M5 11a7 7 0 0 0 14 0" />
+                    <line x1="12" y1="18" x2="12" y2="22" />
+                    <line x1="8" y1="22" x2="16" y2="22" />
+                    <line x1="4" y1="4" x2="20" y2="20" />
                 </svg>
             </span>
-            <div class="divider"></div>
-            <button class="tool-btn" id="btn-close" title="Kapat">
+            <span class="toolbar-label" id="quality-label">Kalite</span>
+            <select id="quality-select" class="toolbar-select" aria-labelledby="quality-label">
+                <option value="low">Düşük (30fps)</option>
+                <option value="medium">Orta (30fps)</option>
+                <option value="high">Yüksek (60fps)</option>
+                <option value="ultra">Ultra (60fps / Yüksek Netlik)</option>
+            </select>
+            <div class="divider setup"></div>
+            <button class="bar-btn audio-toggle" id="btn-mic" title="Mikrofon Sesini Kaydet" aria-pressed="false">
                 <svg viewBox="0 0 24 24">
-                    <line x1="18" y1="6" x2="6" y2="18" stroke-linecap="round" stroke-width="2" />
-                    <line x1="6" y1="6" x2="18" y2="18" stroke-linecap="round" stroke-width="2" />
+                    <rect x="9" y="2" width="6" height="12" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0" />
+                    <line x1="12" y1="18" x2="12" y2="22" />
+                    <line x1="8" y1="22" x2="16" y2="22" />
+                    <line class="mute-slash" x1="4" y1="4" x2="20" y2="20" />
+                </svg>
+            </button>
+            <button class="bar-btn audio-toggle" id="btn-system-audio" title="Sistem Sesini (Bilgisayar Sesi) Kaydet"
+                aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                    <path d="M4 9v6h4l5 4V5L8 9H4z" />
+                    <path d="M16 8.5a4 4 0 0 1 0 7" />
+                    <path d="M18.5 6a8 8 0 0 1 0 12" />
+                    <line class="mute-slash" x1="4" y1="4" x2="20" y2="20" />
+                </svg>
+            </button>
+            <div class="divider setup"></div>
+            <button class="bar-btn" id="btn-fullscreen" title="Tam Ekran Seç">
+                <svg viewBox="0 0 24 24">
+                    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                </svg>
+            </button>
+            <button class="bar-btn" id="btn-reset-size" title="Varsayılan Boyut">
+                <svg viewBox="0 0 24 24">
+                    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                    <rect x="8.5" y="8.5" width="7" height="7" rx="1.5" />
+                </svg>
+            </button>
+            <div class="divider setup"></div>
+            <button class="bar-btn labelled record" id="btn-record">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle class="solid" cx="12" cy="12" r="4.5" />
+                </svg>
+                <span>Kaydı Başlat</span>
+            </button>
+            <button class="bar-btn labelled record hidden" id="btn-stop" title="Kaydı Durdur">
+                <svg viewBox="0 0 24 24">
+                    <rect class="solid" x="5.5" y="5.5" width="13" height="13" rx="2.5" />
+                </svg>
+                <span>Durdur</span>
+            </button>
+            <div class="divider"></div>
+            <button class="bar-btn close" id="btn-close" title="Kapat">
+                <svg viewBox="0 0 24 24">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
                 </svg>
             </button>
         </div>
@@ -106,7 +114,8 @@
     <script src="../shared/i18n.js"></script>
     <script src="../shared/overlay-tooltip.js"></script>
     <script src="../shared/canvas-guard.js"></script>
-<script src="recorder.js"></script>
+    <script src="../shared/capture-ui.js"></script>
+    <script src="recorder.js"></script>
 </body>
 
 </html>

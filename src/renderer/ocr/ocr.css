@@ -1,24 +1,10 @@
-/* OCR overlay. Scales and the accent come from ../shared/tokens.css.
- *
- * Lifted out of a <style> block in ocr.html so this window can run the same strict CSP as
- * the other capture overlays (style-src 'self').
- *
- * The banner uses the same --overlay-* group as the snipper's and the recorder's chrome,
- * so the three capture surfaces read as one tool and change theme together. */
+/* Text recognition overlay: drag over the text, let go, done. No toolbar and no handles.
+ * The hint and the frame are shared with the other capture overlays: ../shared/capture.css. */
 
 body {
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    background: transparent;
-    font-family: var(--font-ui);
-    user-select: none;
-    /* `-webkit-` öneki ŞART: öndeksiz kuralı WebKit ancak Safari 17'de tanıdı, taban
-       sürümümüz (macOS 12.3 / Safari 15) tanımıyor — yani bu kural WKWebView'de
-       fiilen ETKİSİZDİ ve sürüklerken mavi seçim vurgusu çıkıyordu. */
-    -webkit-user-select: none;
     /* Hidden until the capture is painted, so the cursor is never baked into it. */
     cursor: none;
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M16 21h3a2 2 0 0 0 2-2v-3M8 21H5a2 2 0 0 1-2-2v-3'/%3E%3Cpath d='M8 9.5V8h8v1.5M12 8v8M10.5 16h3'/%3E%3C/svg%3E");
 }
 
 body.ready {
@@ -31,7 +17,7 @@ body.ready {
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0, 0, 0, 0.4);
+    background: var(--capture-dim-idle);
     z-index: 10;
     cursor: url('../shared/cursor.svg') 15 15, crosshair;
 }
@@ -43,33 +29,13 @@ body.ready {
     z-index: 1;
 }
 
-/* Sade Seçim Kutusu */
 .selection-box {
-    position: absolute;
-    border: 2px solid var(--accent);
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    z-index: 20;
     display: none;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 0 0 9999px rgba(0, 0, 0, 0.4);
-    /* Arka planı karartma efekti için 9999px shadow ekledim */
+    /* A highlighter's tint: this area is read, not cut out. */
+    background: var(--capture-wash);
+    /* The dim is the box's own shadow: there is no overlay canvas to cut a hole in. */
+    box-shadow: 0 0 0 9999px var(--capture-dim);
     pointer-events: none;
-}
-
-.instruction {
-    position: fixed;
-    top: 50px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--overlay-surface);
-    color: var(--overlay-text);
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-family: var(--font-ui);
-    font-size: 14px;
-    z-index: 100;
-    pointer-events: none;
-    border: 1px solid var(--overlay-border);
-    box-shadow: var(--overlay-shadow);
 }
 
 .hidden {

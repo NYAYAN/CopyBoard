@@ -176,10 +176,10 @@ body {
     align-items: center;
     justify-content: center;
     gap: var(--sp-3);
-    height: 28px;
+    height: var(--ctl-h);
     padding: 0 var(--sp-5);
     border: 1px solid var(--border-default);
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: var(--bg-inset);
     color: var(--text-primary);
     font-family: inherit;
@@ -202,14 +202,14 @@ body {
 }
 
 .btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
     color: var(--text-on-accent);
 }
 
 .btn.primary:hover {
-    background: var(--accent-hover);
-    border-color: var(--accent-hover);
+    background: var(--accent-solid-hover);
+    border-color: var(--accent-solid-hover);
 }
 
 .btn.danger {
@@ -219,7 +219,9 @@ body {
 }
 
 .btn.danger:hover {
-    background: var(--danger-soft-strong);
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
+    color: #fff;
 }
 
 .btn.danger-solid {
@@ -229,7 +231,8 @@ body {
 }
 
 .btn.danger-solid:hover {
-    filter: brightness(1.08);
+    background: var(--danger-solid-hover);
+    border-color: var(--danger-solid-hover);
 }
 
 .icon-btn.spinning svg,
@@ -271,7 +274,7 @@ body {
 
 .search input {
     width: 100%;
-    height: 30px;
+    height: var(--ctl-h);
     padding: 0 26px 0 29px;
     border: 1px solid var(--border-default);
     border-radius: var(--r-md);
@@ -489,7 +492,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    width: 66px;
+    width: 70px;
 }
 
 .row-time {
@@ -516,14 +519,15 @@ body {
     display: none;
 }
 
+/* 22 wide and 2 apart: one every 24px, the least a finger or a hurried pointer needs. */
 .action-btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 24px;
     border: none;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
@@ -582,28 +586,36 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--sp-4);
-    padding: 56px var(--sp-8) var(--sp-8);
+    justify-content: center;
+    gap: var(--sp-3);
+    height: 100%;
+    /* A little above the middle, where the eye takes the middle to be. */
+    padding: var(--sp-6) var(--sp-8) 72px;
     text-align: center;
     color: var(--text-tertiary);
 }
 
 .empty svg {
-    width: 30px;
-    height: 30px;
-    opacity: 0.45;
-}
-
-.empty-title {
-    font-size: var(--fs-sm);
-    font-weight: var(--fw-medium);
+    width: 28px;
+    height: 28px;
+    padding: 14px;
+    box-sizing: content-box;
+    margin-bottom: var(--sp-3);
+    border-radius: var(--r-xl);
+    background: var(--bg-inset);
     color: var(--text-secondary);
 }
 
+.empty-title {
+    font-size: var(--fs-md);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+}
+
 .empty-desc {
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     line-height: var(--lh-normal);
-    max-width: 30ch;
+    max-width: 32ch;
 }
 
 /* ── Status bar ───────────────────────────────────────────────────────────────-
@@ -641,16 +653,15 @@ kbd {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
     border: 1px solid var(--border-default);
-    border-bottom-width: 2px;
     border-radius: var(--r-xs);
     background: var(--bg-inset);
     color: var(--text-secondary);
     font-family: inherit;
-    font-size: 9px;
+    font-size: var(--fs-2xs);
     line-height: 1;
 }
 
@@ -675,7 +686,7 @@ kbd+kbd {
 
 .settings-search input {
     width: 100%;
-    height: 30px;
+    height: var(--ctl-h);
     padding: 0 var(--sp-4) 0 29px;
     border: 1px solid var(--border-default);
     border-radius: var(--r-md);
@@ -734,10 +745,16 @@ kbd+kbd {
     background: none;
     color: var(--text-primary);
     font-family: inherit;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-md);
     font-weight: var(--fw-semibold);
     text-align: left;
+    border-radius: var(--r-lg);
     cursor: pointer;
+}
+
+.card-head:focus-visible {
+    outline-offset: -2px;
+    border-radius: var(--r-lg);
 }
 
 .card-head:hover:not(:disabled) .chev {
@@ -774,39 +791,61 @@ kbd+kbd {
 }
 
 /* A setting is a label, an explanation of what it does, and a control. The old rows were
-   "Maksimum Kayıt:" — a colon and a number, with the meaning left to the reader. */
+   "Maksimum Kayıt:" — a colon and a number, with the meaning left to the reader.
+
+   The name and the control share the first line; the explanation has the whole width
+   under both. Beside the control it was squeezed to whatever the control left over, and
+   seven shortcuts explained themselves three words to a line. .set-label steps aside
+   (contents) so that its two texts can take their own places in this grid. */
 .set-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-5);
-    padding: var(--sp-4) 0;
+    gap: 2px var(--sp-5);
+    padding: 10px 0;
     border-top: 1px solid var(--border-subtle);
 }
 
 .card-body>.set-row:first-child {
     border-top: none;
+    padding-top: var(--sp-2);
 }
 
 .set-label {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-    flex: 1 1 auto;
+    display: contents;
     cursor: default;
 }
 
 .set-title {
+    grid-column: 1;
+    grid-row: 1;
     font-size: var(--fs-sm);
     font-weight: var(--fw-medium);
     color: var(--text-primary);
 }
 
 .set-desc {
+    grid-column: 1 / -1;
+    grid-row: 2;
     font-size: var(--fs-xs);
     line-height: var(--lh-normal);
     color: var(--text-tertiary);
+}
+
+.set-row>.control,
+.set-row>.switch,
+.set-row>.btn,
+.set-row>.shortcut-control {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+/* A list whose values are sentences gets a line of its own. */
+.set-row.wide>.control {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    width: 100%;
+    margin-top: var(--sp-2);
 }
 
 .set-note {
@@ -828,7 +867,7 @@ kbd+kbd {
 .control {
     flex: 0 0 auto;
     border: 1px solid var(--border-default);
-    border-radius: var(--r-sm);
+    border-radius: var(--r-md);
     background: var(--bg-inset);
     color: var(--text-primary);
     font-family: inherit;
@@ -848,17 +887,16 @@ kbd+kbd {
 .select {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--sp-3);
-    height: 28px;
+    height: var(--ctl-h);
     /* Tighter on the arrow side than the label side, which is where the eye reads. */
     padding: 0 var(--sp-3) 0 var(--sp-4);
-    /* No max-width. The native control truncated the value to fit and kept the label's
-       room; this one sizes to its content, and capping it only made the longest value
-       ("Medium (1080p - 30fps)") wrap into a second line that spilled out of the 28px
-       box — the UA draws the closed value in a shadow button no author rule can reach,
-       so there is no ellipsis to fall back to. .set-label is flex: 1 1 auto with
-       min-width: 0, so the description absorbs the difference instead. */
+    /* The value is drawn by the UA in a shadow button no author rule can reach, so there is
+       no ellipsis to fall back to: it stays on one line, and a microphone with a very long
+       name is cut at the edge of the field. The open list is in the top layer and is not. */
     white-space: nowrap;
+    overflow: clip;
     cursor: pointer;
 }
 
@@ -875,19 +913,24 @@ kbd+kbd {
 
 .number {
     width: 68px;
-    height: 28px;
+    height: var(--ctl-h);
     padding: 0 var(--sp-3);
     text-align: center;
     font-variant-numeric: tabular-nums;
 }
 
 .shortcut {
-    width: 118px;
-    height: 28px;
+    width: 124px;
+    height: var(--ctl-h);
     padding: 0 var(--sp-3);
     text-align: center;
     font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
     cursor: pointer;
+}
+
+.shortcut:hover {
+    border-color: var(--border-strong);
 }
 
 /* Keeps its binding when switched off (so turning it back on restores it), but reads
@@ -910,7 +953,7 @@ kbd+kbd {
     align-items: center;
     justify-content: center;
     width: 40px;
-    height: 28px;
+    height: var(--ctl-h);
     padding: 0;
     cursor: pointer;
 }
@@ -1095,8 +1138,8 @@ kbd+kbd {
 }
 
 .switch:checked {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
 }
 
 .switch:checked::after {
@@ -1118,21 +1161,27 @@ kbd+kbd {
 }
 
 /* ── Danger zone ──────────────────────────────────────────────────────────────- */
+/* Set apart and recognisable, not the loudest thing in the settings: the red is on the
+   button, which is the part that does something. */
 .danger-zone {
     flex: 0 0 auto;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-5);
+    gap: 3px var(--sp-5);
     margin-top: var(--sp-3);
     padding: var(--sp-5);
     border: 1px solid var(--danger-soft-strong);
     border-radius: var(--r-lg);
-    background: var(--danger-soft);
 }
 
-.danger-zone .set-title {
-    color: var(--danger);
+.danger-zone .set-desc {
+    grid-column: 1;
+}
+
+.danger-zone .btn {
+    grid-column: 2;
+    grid-row: 1 / 3;
 }
 
 /* ── Screenshot gallery ───────────────────────────────────────────────────────- */
@@ -1171,6 +1220,22 @@ kbd+kbd {
 .btn-group button svg {
     width: 14px;
     height: 14px;
+}
+
+/* Two actions, not a choice between two: no track around them. */
+.btn-group.plain {
+    padding: 0;
+    border-color: transparent;
+    background: none;
+}
+
+.btn-group.plain button {
+    height: 28px;
+}
+
+.btn-group.plain button svg {
+    width: 16px;
+    height: 16px;
 }
 
 .btn-group button:disabled {
@@ -1218,29 +1283,39 @@ kbd+kbd {
     background: var(--bg-inset);
     box-shadow: inset 0 0 0 1px var(--border-subtle);
     cursor: pointer;
-    transition: box-shadow var(--dur-fast) var(--ease-standard),
-        transform var(--dur-fast) var(--ease-standard);
 }
 
-.gallery-item:hover {
-    transform: translateY(-1px);
+/* A ring rather than a border, which would shift the picture by a pixel. It lies ON the
+   card: as a shadow of the card itself it was painted under the picture, and a selected
+   screenshot looked like any other. The dark line inside it keeps it apart from a picture
+   that is violet at the edge. */
+.gallery-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    border-radius: inherit;
+    pointer-events: none;
 }
 
-/* Ring rather than border: a 1px border would change the box and shift the image by a
-   pixel every time the ring thickens on selection. */
-.gallery-item:hover,
-.gallery-item.selected {
-    box-shadow: inset 0 0 0 2px var(--accent);
+.gallery-item:hover::before {
+    box-shadow: inset 0 0 0 2px var(--border-strong);
 }
 
-/* The height has a floor the eye doesn't see: the action column is four 22px buttons with
-   --sp-1 between them and --sp-2 top and bottom, which needs 102px. At 92px the last one
-   (Sil) was cut in half. 108 clears it with a little slack — anything shorter clips the
-   column again. */
+.gallery-item.selected::before {
+    box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 3px rgba(0, 0, 0, 0.35);
+}
+
+/* The height has a floor the eye doesn't see: the action column is four 24px buttons with
+   --sp-1 between them and --sp-2 top and bottom, which needs 110px. Anything shorter cuts
+   the last one (Sil) in half. */
 .gallery-item img {
     display: block;
     width: 100%;
-    height: 108px;
+    height: 112px;
     object-fit: cover;
 }
 
@@ -1284,6 +1359,10 @@ kbd+kbd {
     transition: opacity var(--dur-fast) var(--ease-standard);
 }
 
+.gallery-item .shot-actions {
+    z-index: 2;
+}
+
 .gallery-item:hover .shot-actions,
 .video-item:hover .shot-actions,
 /* Klavyeyle gezinirken de erişilebilsin: seçili kartın düğmeleri görünür. */
@@ -1296,44 +1375,45 @@ kbd+kbd {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border: none;
-    border-radius: var(--r-xs);
-    background: rgba(0, 0, 0, 0.5);
+    border-radius: var(--r-sm);
+    background: rgba(0, 0, 0, 0.6);
     color: #fff;
     cursor: pointer;
     transition: background var(--dur-fast) var(--ease-standard);
 }
 
 .shot-actions button svg {
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
 }
 
 .shot-actions button:hover {
-    background: var(--accent);
+    background: var(--accent-solid);
 }
 
-.shot-actions button.act-del:hover {
-    background: var(--danger);
+.shot-actions button.act-del:hover,
+.shot-actions button[data-act="delete"]:hover {
+    background: var(--danger-solid);
 }
 
-/* A chip, not a full-width gradient bar: the timestamp is a label on the picture, not a
-   caption that earns a sixth of its height. */
-.shot-time {
+/* A chip, not a full-width gradient bar: when a screenshot was taken and how long a video
+   lasts are labels on the picture, not a caption that earns a sixth of its height. */
+.shot-time,
+.video-dur {
     position: absolute;
-    left: var(--sp-2);
-    bottom: var(--sp-2);
+    left: var(--sp-3);
+    bottom: var(--sp-3);
     z-index: 1;
     padding: 2px var(--sp-3);
     border-radius: var(--r-xs);
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(0, 0, 0, 0.66);
     color: #fff;
     font-size: var(--fs-2xs);
+    font-weight: var(--fw-medium);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
 }
@@ -1347,7 +1427,7 @@ kbd+kbd {
 .shot-copied {
     position: absolute;
     inset: 0;
-    z-index: 2;
+    z-index: 3;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1376,7 +1456,7 @@ kbd+kbd {
     border-radius: var(--r-full);
     background: var(--success);
     color: var(--bg-base);
-    animation: shot-copied-pop var(--dur-slow) cubic-bezier(0.34, 1.56, 0.64, 1),
+    animation: shot-copied-pop var(--dur-slow) var(--ease-out),
         shot-copied-pulse 0.5s var(--ease-out) 0.1s;
 }
 
@@ -1421,8 +1501,9 @@ kbd+kbd {
     from { opacity: 0; transform: translateY(4px); }
 }
 
-.gallery-empty {
-    grid-column: 1 / -1;
+/* Nothing to lay out: the message stands in the middle, as it does in the list. */
+.gallery-grid.vacant {
+    display: block;
 }
 
 /* ── Modals ───────────────────────────────────────────────────────────────────- */
@@ -1465,7 +1546,7 @@ kbd+kbd {
 }
 
 .modal h3 {
-    font-size: var(--fs-sm);
+    font-size: var(--fs-lg);
     font-weight: var(--fw-semibold);
     color: var(--text-primary);
 }
@@ -1491,12 +1572,12 @@ kbd+kbd {
     width: 100%;
     margin: var(--sp-5) 0 0;
     padding: var(--sp-4);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--r-sm);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
     background: var(--bg-inset);
     color: var(--text-primary);
     font-family: inherit;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-md);
     line-height: var(--lh-normal);
 }
 
@@ -1525,12 +1606,12 @@ kbd+kbd {
 .modal-actions {
     display: flex;
     gap: var(--sp-4);
-    margin-top: var(--sp-5);
+    margin-top: var(--sp-6);
 }
 
 .modal-actions .btn {
     flex: 1;
-    height: 30px;
+    height: var(--ctl-h-lg);
 }
 
 /* ── Shared in-page tooltip ───────────────────────────────────────────────────-
@@ -1591,34 +1672,31 @@ kbd+kbd {
     object-fit: cover;
 }
 
-/* Küçük resmi çıkarılamayan kayıt için yer tutucu — kart boş görünmesin. */
-.video-thumb.empty::after {
-    content: "▶";
-    color: var(--text-subtle);
-    font-size: 22px;
+/* Küçük resmi çıkarılamayan kayıt için yer tutucu — kart boş görünmesin. Çizim, yazı
+   değil: "▶" karakterini macOS renkli simge olarak basıyor. */
+.video-thumb.empty {
+    height: auto;
+    padding: 0;
 }
 
-/* Süre, küçük resmin SOL alt köşesinde: sağ kenar düğmelerin. */
-.video-dur {
-    position: absolute;
-    left: 4px;
-    bottom: 4px;
-    padding: 1px 5px;
-    border-radius: var(--r-xs);
-    background: rgba(0, 0, 0, 0.72);
-    color: #fff;
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
+.video-thumb.empty::after {
+    content: '';
+    width: 26px;
+    height: 26px;
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-mask: var(--play) center / contain no-repeat;
+    mask: var(--play) center / contain no-repeat;
+    --play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M7 4.5v15l12-7.5z'/%3E%3C/svg%3E");
 }
 
 .video-meta {
-    padding: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4) var(--sp-4);
     min-width: 0;
 }
 
 .video-name {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1626,8 +1704,8 @@ kbd+kbd {
 
 .video-sub {
     margin-top: 2px;
-    color: var(--text-subtle);
-    font-size: 11px;
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -1650,8 +1728,8 @@ kbd+kbd {
     display: grid;
     grid-template-columns: 140px 1fr;
     align-items: start;
-    gap: var(--sp-4);
-    padding: var(--sp-2);
+    gap: var(--sp-5);
+    padding: var(--sp-3);
 }
 
 .gallery-grid.single .video-thumb {
@@ -1663,11 +1741,11 @@ kbd+kbd {
 }
 
 .gallery-grid.single .video-name {
-    font-size: 13px;
+    font-size: var(--fs-md);
 }
 
 .gallery-grid.single .video-sub {
-    font-size: 12px;
+    font-size: var(--fs-sm);
 }
 
 /* Yatay kartta düğmeler sağ altta, yan yana; yazı üstte satırın tamamını kullanıyor. */
@@ -1685,9 +1763,9 @@ kbd+kbd {
 .card-sum {
     margin-left: auto;
     padding-left: var(--sp-2);
-    color: var(--text-subtle);
-    font-size: 11px;
-    font-weight: 400;
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-regular);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

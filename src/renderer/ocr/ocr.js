@@ -39,6 +39,7 @@ const canvas = document.getElementById('screen-canvas');
 const ctx = CanvasGuard.durable(canvas, paintScreen);
 const selectionBox = document.getElementById('selection-box');
 const overlay = document.getElementById('overlay');
+window.CopyBoardCaptureUI.watchBox(selectionBox); // the frame at the screen's edges, see capture.css
 
 let isSelecting = false;
 let startX = 0, startY = 0;
@@ -144,6 +145,7 @@ function reset() {
     selectionBox.style.display = 'none';
     selectionBox.style.width = selectionBox.style.height = '0px';
     overlay.style.display = 'block';
+    document.body.classList.remove('selecting', 'selected'); // the hint is back
 }
 
 // --- Interaction Logic ---
@@ -151,6 +153,7 @@ window.addEventListener('mousedown', (e) => {
     window.api.claimCaptureMonitor(); // new selection → clear other monitors' selections
     reset();
     isSelecting = true;
+    document.body.classList.add('selecting');
     overlay.style.display = 'none';
     startX = e.clientX;
     startY = e.clientY;
@@ -174,6 +177,7 @@ window.addEventListener('mouseup', () => {
     isSelecting = false;
     const rect = selectionBox.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) { reset(); return; }
+    document.body.classList.replace('selecting', 'selected');
 
     const srcX = rect.left * scaleX;
     const srcY = rect.top * scaleY;

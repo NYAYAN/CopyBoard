@@ -282,7 +282,7 @@ function renderVirtualList(items, scrollTop) {
         const starBtn = document.createElement('button');
         starBtn.className = 'action-btn star-btn' + (isFav ? ' active' : '');
         starBtn.innerHTML = isFav ? ICONS.starFilled : ICONS.starOutline;
-        starBtn.title = isInFavoritesTab ? t('Favorilerden Çıkar') : (isFav ? 'Zaten Favorilerde' : t('Favorilere Ekle'));
+        starBtn.title = isInFavoritesTab ? t('Favorilerden Çıkar') : (isFav ? t('Zaten Favorilerde') : t('Favorilere Ekle'));
         starBtn.setAttribute('aria-label', starBtn.title);
         starBtn.onclick = (e) => {
             e.stopPropagation();
@@ -779,13 +779,24 @@ if (window.api.onWidgetLayout) {
 }
 
 // Update widget appearance
+// The chosen colour, and what follows from it. White on the pale half of the presets is
+// 1.9 to 2.8:1, under the 3:1 an icon needs, so there the icon is dark.
+function applyColor(color) {
+    const root = document.documentElement.style;
+    root.setProperty('--primary', color);
+    const hex = /^#([0-9a-f]{6})$/i.exec(color);
+    if (!hex) return;
+    const rgb = [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16));
+    const [r, g, b] = rgb.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    const white = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+    root.setProperty('--primary-rgb', rgb.join(', '));
+    root.setProperty('--on-primary', white < 3 ? '#18181b' : '#fff');
+}
+
 window.api.onWidgetConfig((config) => {
-    if (config.color) {
-        document.documentElement.style.setProperty('--primary', config.color);
-    }
+    if (config.color) applyColor(config.color);
 
     const mainBtn = document.getElementById('widget-main');
-    const mainIcon = mainBtn.querySelector('svg');
 
     // Opacity formatting
     const opacityValue = config.opacity !== undefined ? config.opacity : 100;
@@ -801,20 +812,5 @@ window.api.onWidgetConfig((config) => {
         mainBtn.style.opacity = '1';
     }
 
-    if (config.transparent) {
-        mainBtn.style.background = 'transparent';
-        mainBtn.style.boxShadow = 'none';
-        mainBtn.style.backdropFilter = 'none';
-        mainBtn.style.webkitBackdropFilter = 'none';
-        mainIcon.style.color = config.color || 'var(--primary)';
-        // Set the border color to match the selected icon color
-        mainBtn.style.borderColor = config.color || 'var(--primary)';
-    } else {
-        mainBtn.style.background = '';
-        mainBtn.style.boxShadow = '';
-        mainBtn.style.backdropFilter = '';
-        mainBtn.style.webkitBackdropFilter = '';
-        mainIcon.style.color = '';
-        mainBtn.style.borderColor = '';
-    }
+    mainBtn.classList.toggle('see-through', !!config.transparent);
 });

@@ -1,0 +1,145 @@
+/* Önizleme sayfasının kendi görünüşü. Uygulamanın stilleriyle ilgisi yok: onlar karelerin
+   içinde, kendi sayfalarıyla geliyor. */
+
+:root {
+    color-scheme: light dark;
+    --page: #e9e9ed;
+    --panel: #ffffff;
+    --ink: #1b1b20;
+    --soft: #5b5b66;
+    --line: rgba(0, 0, 0, 0.13);
+    --accent: #6d3be0;
+    --empty: #d8d8de;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --page: #19191d;
+        --panel: #25252b;
+        --ink: #ededf0;
+        --soft: #a8a8b2;
+        --line: rgba(255, 255, 255, 0.14);
+        --accent: #8455ee;
+        --empty: #2e2e35;
+    }
+}
+
+* { box-sizing: border-box; }
+
+/* Karelerin eni ölçülürken kaydırma çubuğu henüz yokken var sayılsın. */
+html { overflow-y: scroll; }
+
+body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 14px/1.45 system-ui, 'Segoe UI', sans-serif;
+}
+
+h1, h2, h3, p { margin: 0; }
+[hidden] { display: none !important; }
+
+.offline { max-width: 560px; margin: 12vh auto; padding: 0 20px; }
+.offline p { margin: 12px 0; }
+.offline pre { padding: 12px 14px; border-radius: 8px; background: var(--panel); }
+.is-offline .top, .is-offline .columns { display: none; }
+
+/* ── Üst şerit ── */
+.top {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: 10px 20px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+}
+
+.top h1 { font-size: 16px; font-weight: 600; }
+.top small { margin-left: 8px; color: var(--soft); font-size: 13px; font-weight: 400; }
+
+.switches { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; }
+.top .switches { margin-top: 8px; }
+
+.switch { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.switch legend { float: left; padding: 0; color: var(--soft); font-size: 12.5px; }
+.switch div { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: clip; }
+.switch label { position: relative; padding: 4px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.switch label + label { border-left: 1px solid var(--line); }
+.switch label:has(:checked) { background: var(--accent); color: #fff; }
+.switch label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -4px; }
+.switch label:has(:checked:focus-visible) { outline-color: #fff; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+
+/* ── Sütunlar ── */
+.columns { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; }
+
+nav { position: sticky; top: var(--top, 90px); padding: 18px 8px 18px 20px; max-height: calc(100vh - var(--top, 90px)); overflow: auto; }
+nav a { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; color: inherit; font-size: 13.5px; text-decoration: none; }
+nav a span { color: var(--soft); font-variant-numeric: tabular-nums; }
+nav a:hover { background: var(--panel); }
+
+main { padding: 18px 20px 60px; }
+
+@media (max-width: 1000px) {
+    .columns { grid-template-columns: minmax(0, 1fr); }
+    nav { position: static; display: flex; flex-wrap: wrap; gap: 2px 4px; max-height: none; padding: 10px 14px 0; }
+    nav a span { display: none; }
+}
+
+section { scroll-margin-top: calc(var(--top, 90px) + 8px); padding-bottom: 36px; }
+section > h2 { font-size: 20px; font-weight: 600; }
+section > p { color: var(--soft); }
+
+.tiles { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 26px 24px; margin-top: 14px; }
+
+/* ── Kare ── */
+.tile h3 { margin-bottom: 6px; font-size: 13.5px; font-weight: 600; }
+.pair { display: flex; gap: 12px; }
+.pair figure { margin: 0; }
+.pair figcaption { padding-top: 4px; color: var(--soft); font-size: 12.5px; }
+.strip { display: grid; gap: 4px; }
+
+.shot {
+    position: relative;
+    display: block;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 6px;
+    background: var(--empty);
+    cursor: zoom-in;
+}
+
+.shot .desk { opacity: 0; transition: opacity 120ms; pointer-events: none; }
+.shot.ready .desk { opacity: 1; }
+.shot::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line); }
+.shot:hover::after, .shot:focus-visible::after { box-shadow: inset 0 0 0 2px var(--accent); }
+.shot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shot.failed::before { content: 'Bu durum açılamadı'; position: absolute; inset: 0; z-index: 1; display: grid; place-content: center; color: #d32f2f; }
+
+/* ── Seçenekler ── */
+.choice { padding: 14px 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.choices { display: grid; gap: 14px; margin-top: 14px; }
+.choice h3 { font-size: 15px; font-weight: 600; }
+.choice > p { color: var(--soft); font-size: 13px; }
+.choice .tiles { gap: 16px; margin-top: 12px; }
+.option { display: block; cursor: pointer; }
+.option > span { display: flex; align-items: center; gap: 7px; margin: 8px 0 1px; font-weight: 600; font-size: 13.5px; }
+.option > span input { margin: 0; accent-color: var(--accent); }
+.option em { padding: 1px 7px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-style: normal; font-weight: 500; }
+.option > small { display: block; color: var(--soft); font-size: 12.5px; }
+
+/* ── Büyük, denenebilir hâl ── */
+.stage { width: calc(100vw - 32px); max-width: none; height: calc(100vh - 32px); max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: inherit; }
+.stage[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.stage::backdrop { background: rgba(0, 0, 0, 0.55); }
+.stage header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.stage h2 { margin-right: auto; font-size: 15px; font-weight: 600; }
+.stage-body { position: relative; display: grid; place-items: safe center; overflow: auto; background: var(--page); }
+.shot.live { cursor: auto; border-radius: 0; }
+.shot.live .desk { pointer-events: auto; }
+.shot.live::after { display: none; }
+.stage-note { min-height: 32px; padding: 6px 14px; color: var(--soft); font-size: 13px; }
+.plain { padding: 4px 11px; border: 1px solid var(--line); border-radius: 7px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.plain:hover { background: var(--page); }
+.choice > .plain { margin-top: 14px; }

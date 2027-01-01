@@ -108,7 +108,7 @@ const SUMMARY = {
     widget: () => {
         if (!val('widget-check')?.checked) return [t('Kapalı')];
         const scale = val('widget-scale-input')?.value;
-        return [t('Açık'), scale ? `%${scale}` : ''];
+        return [t('Açık'), scale ? t('%{n}', { n: scale }) : ''];
     },
     video: () => [shortLabel(selText('video-quality')), shortLabel(selText('audio-mic-device'))],
     general: () => [val('autostart-check')?.checked ? t('Başlangıçta açılır') : t('Elle açılır')],

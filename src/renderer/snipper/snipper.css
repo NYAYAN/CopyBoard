@@ -1,71 +1,60 @@
+/* Screenshot overlay: pick an area, draw on it, copy or save it. The same page is the
+ * eyedropper in colour-pick mode. The hint, the bar, the frame and the buttons are shared
+ * with the other capture overlays: ../shared/capture.css and ../shared/tools.css. */
+
 body {
-    margin: 0;
-    padding: 0;
     width: 100vw;
     height: 100vh;
-    overflow: hidden;
-    background: transparent;
-    /* Nothing set a face here, so every string in this window — the instruction banner
-       included — was rendering in the default serif. */
-    font-family: var(--font-ui);
-    /* Sürükleyerek çalışan bir overlay'de metin seçimi ANLAMSIZ ama sessizce oluyor:
-       hızlı sürüklerken tarayıcı altındaki DOM'u seçiyor ve WKWebView bunu mavi,
-       sönümlenen bir vurguyla boyuyor — kullanıcıya "ekranın diğer yerleri mavi olup
-       sönüyor" diye görünüyor. Chromium'da sönme animasyonu olmadığı için Electron'da
-       göze çarpmıyordu; Tauri'ye geçince ortaya çıktı.
-       `-webkit-` öneki ŞART: öndeksiz `user-select`i WebKit ancak Safari 17'de
-       tanıdı, bizim taban sürümümüz (macOS 12.3 / Safari 15) tanımıyor. */
-    user-select: none;
-    -webkit-user-select: none;
     /* Initially hide cursor to prevent it from being baked into the screen capture */
     cursor: none;
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2v14a2 2 0 0 0 2 2h14'/%3E%3Cpath d='M18 22V8a2 2 0 0 0-2-2H2'/%3E%3C/svg%3E");
 }
 
 body.ready {
     cursor: url('../shared/cursor.svg') 15 15, crosshair;
 }
 
-/* overlay is now rendered on draw-canvas via JS — no separate DOM element needed */
+.hidden {
+    display: none;
+}
 
 /* Colour-pick mode is a pure eyedropper: no selection box, no toolbar, no text input —
    the loupe is the whole UI and a single click copies the hex under the crosshair. */
 body.color-mode #selection-box,
 body.color-mode .toolbar,
-body.color-mode #text-input-container {
+body.color-mode #text-input-container,
+body.color-mode .instruction:not(.color-hint),
+body:not(.color-mode) .color-hint {
     display: none !important;
 }
 
-
-
-#screen-canvas {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 1;
+.color-hint {
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 6l4 4'/%3E%3Cpath d='M12.5 7.5 4.6 15.4a2 2 0 0 0-.6 1.4V20h3.2a2 2 0 0 0 1.4-.6l7.9-7.9'/%3E%3Cpath d='M15.5 4.5a2.8 2.8 0 0 1 4 4L17 11l-4-4 2.5-2.5z'/%3E%3C/svg%3E");
 }
 
-#overlay-canvas {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 2;
-    pointer-events: none;
-}
-
+#screen-canvas,
+#overlay-canvas,
 #draw-canvas {
     position: absolute;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    z-index: 3;
+}
+
+#screen-canvas {
+    z-index: 1;
+}
+
+#overlay-canvas {
+    z-index: 2;
     pointer-events: none;
 }
 
+#draw-canvas {
+    z-index: 3;
+    pointer-events: none;
+}
 
 /* When drawing is active, canvas needs events */
 body.drawing #draw-canvas {
@@ -77,359 +66,66 @@ body.drawing #selection-box {
     pointer-events: none;
 }
 
-.selection-box {
-    position: absolute;
-    border: none;
-    /* border drawn by overlay-canvas */
-    z-index: 20;
-    pointer-events: auto;
-    cursor: move;
-    box-sizing: border-box;
-    background: transparent;
-}
+/* ── Toolbar ───────────────────────────────────────────────────────────────── */
 
-/* As large as the screen: it can't be moved, a drag narrows it down. */
-.selection-box.whole {
-    cursor: url('../shared/cursor.svg') 15 15, crosshair;
-}
-
-.dimensions-label {
-    position: absolute;
-    top: -25px;
-    left: 0;
-    background: color-mix(in srgb, var(--accent) 92%, transparent);
-    color: #fff;
-    padding: 2px var(--sp-3);
-    border-radius: var(--r-xs);
-    font-size: var(--fs-xs);
-    font-family: var(--font-ui);
-    white-space: nowrap;
-    pointer-events: none;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-/* Force crosshair during selection */
-body.selecting,
-body.selecting * {
-    cursor: url('../shared/cursor.svg') 15 15, crosshair !important;
-}
-
-.resize-handle {
-    position: absolute;
-    width: 8px;
-    height: 8px;
-    background: #fff;
-    border: 1px solid var(--accent);
-    z-index: 30;
-}
-
-.resize-handle.nw {
-    top: -4px;
-    left: -4px;
-    cursor: nw-resize;
-}
-
-.resize-handle.n {
-    top: -4px;
-    left: 50%;
-    transform: translateX(-50%);
-    cursor: n-resize;
-}
-
-.resize-handle.ne {
-    top: -4px;
-    right: -4px;
-    cursor: ne-resize;
-}
-
-.resize-handle.e {
-    top: 50%;
-    right: -4px;
-    transform: translateY(-50%);
-    cursor: e-resize;
-}
-
-.resize-handle.se {
-    bottom: -4px;
-    right: -4px;
-    cursor: se-resize;
-}
-
-.resize-handle.s {
-    bottom: -4px;
-    left: 50%;
-    transform: translateX(-50%);
-    cursor: s-resize;
-}
-
-.resize-handle.sw {
-    bottom: -4px;
-    left: -4px;
-    cursor: sw-resize;
-}
-
-.resize-handle.w {
-    top: 50%;
-    left: -4px;
-    transform: translateY(-50%);
-    cursor: w-resize;
-}
-
-.hidden {
-    display: none;
-}
-
-.instruction {
-    position: absolute;
-    top: 20px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 10;
-    padding: var(--sp-4) var(--sp-6);
-    border: 1px solid var(--overlay-border);
-    border-radius: var(--r-full);
-    background: var(--overlay-surface);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    box-shadow: var(--overlay-shadow);
-    color: var(--overlay-text);
-    font-family: var(--font-ui);
-    font-size: var(--fs-md);
-    font-weight: var(--fw-medium);
-    pointer-events: none;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-5);
-    white-space: nowrap;
-}
-
-/* The hint is only true until something is selected. With the whole screen selected it
-   would otherwise sit on top of the picture being annotated. */
-body.selecting .instruction,
-body.selected .instruction {
-    display: none;
-}
-
-/* The one part of the hint that takes the mouse: a drag may still start under the text. */
-.instruction-btn {
-    gap: var(--sp-3);
-    width: auto;
-    height: auto;
-    /* The pill's own padding frames the text; the button sits closer to its edge. */
-    margin: calc(var(--sp-2) * -1) calc(var(--sp-4) * -1) calc(var(--sp-2) * -1) 0;
-    padding: var(--sp-2) var(--sp-4);
-    border: 1px solid var(--overlay-border);
-    border-radius: var(--r-full);
-    color: inherit;
-    font: inherit;
-    pointer-events: auto;
-}
-
-.instruction-btn:hover {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: #fff;
-}
-
-.instruction-btn kbd {
-    font-family: inherit;
-    font-size: var(--fs-xs);
-    opacity: 0.7;
-}
-
-/* An eyedropper has no area to take. */
-body.color-mode .instruction-btn {
-    display: none;
-}
-
-/* Toolbar. Surface, border, text and edge all come from the shared --overlay-* group, so
-   this bar, the recorder's and the OCR banner stay identical and follow the theme
-   together. The edge is the part the theme can't decide on its own: over a pale
-   screenshot a pale bar has no boundary, which is what --overlay-shadow pays for. */
 .toolbar {
     position: absolute;
     /* display:none, not flex — snipper.js flips it on once there is a selection. */
     display: none;
-    align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-3);
-    border: 1px solid var(--overlay-border);
-    border-radius: var(--r-lg);
-    background: var(--overlay-surface);
-    backdrop-filter: blur(14px) saturate(1.2);
-    -webkit-backdrop-filter: blur(14px) saturate(1.2);
-    box-shadow: var(--overlay-shadow);
-    z-index: 9999;
-    pointer-events: auto;
     -webkit-app-region: no-drag;
-    cursor: default;
 }
 
 .tool-group,
+.ink-group,
 .action-group {
     display: flex;
     align-items: center;
     gap: var(--sp-1);
 }
 
-.color-group {
-    display: flex;
-    gap: var(--sp-3);
-    align-items: center;
-    max-width: 0;
-    overflow: hidden;
-    opacity: 0;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
+/* ── Text tool ─────────────────────────────────────────────────────────────── */
 
-.color-group.expanded {
-    max-width: 200px;
-    opacity: 1;
-    margin: 0 4px;
-}
-
-/* Same 18px disc the viewer's annotation bar uses, with the same active ring — one
-   capture can be marked up in either window and the palette should not change size. */
-.color-dot {
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    cursor: pointer;
-    transition: box-shadow var(--dur-fast) var(--ease-standard);
-}
-
-.color-dot[data-color="#ff3b30"] { background: #ff3b30; }
-.color-dot[data-color="#ff9f0a"] { background: #ff9f0a; }
-.color-dot[data-color="#ffd60a"] { background: #ffd60a; }
-.color-dot[data-color="#32d74b"] { background: #32d74b; }
-.color-dot[data-color="#0a84ff"] { background: #0a84ff; }
-.color-dot[data-color="#ffffff"] { background: #ffffff; }
-.color-dot[data-color="#000000"] { background: #000000; }
-
-.color-dot.active {
-    box-shadow: 0 0 0 2px var(--overlay-surface), 0 0 0 3px var(--overlay-text);
-}
-
-.divider {
-    width: 1px;
-    height: 18px;
-    background: var(--overlay-border);
-    margin: 0 var(--sp-2);
-}
-
-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: none;
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--overlay-text-dim);
-    cursor: pointer;
-    /* No scale() on hover. Nothing else in the app grows under the cursor, and on a row
-       of eleven adjacent 28px targets it made the whole bar twitch. */
-    transition: background var(--dur-fast) var(--ease-standard),
-        color var(--dur-fast) var(--ease-standard);
-}
-
-button svg {
-    width: 16px;
-    height: 16px;
-    stroke: currentColor;
-}
-
-.color-toggle-btn {
-    background: var(--overlay-hover);
-}
-
-/* The toggle shows the colour it would reveal, so the current pen colour is readable
-   without opening the group. */
-.current-color {
-    width: 15px;
-    height: 15px;
-    border-radius: 50%;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
-}
-
-.color-toggle-btn.active {
-    background: var(--accent);
-    color: #fff;
-}
-
-button:hover {
-    background: var(--overlay-hover);
-    color: var(--overlay-text);
-}
-
-button:active {
-    background: var(--overlay-active);
-}
-
-/* Solid accent for the selected tool — the same state the viewer's drawbar shows. A
-   soft tint would be too faint to read on this dark bar. */
-button.active {
-    background: var(--accent);
-    color: #fff;
-}
-
-button:focus-visible,
-.color-dot:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-}
-
-/* Copy and save are the point of the whole bar, so they carry an accent wash. They used
-   to be 32px among 28px neighbours instead — hierarchy by size, which left the row
-   visibly uneven; the rest of the app does emphasis with colour. */
-#btn-copy,
-#btn-save {
-    background: color-mix(in srgb, var(--accent) 24%, transparent);
-    color: var(--overlay-text);
-}
-
-#btn-copy:hover,
-#btn-save:hover {
-    background: var(--accent);
-    color: #fff;
-}
-
-#btn-close:hover {
-    background: var(--danger-solid);
-    color: #fff;
-}
-
+/* Nothing behind the text: what is typed looks exactly as it will in the picture, colour,
+   size and place (see commitText). A tinted box made red text on it unreadable. */
 .text-input-container {
     position: absolute;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    background: color-mix(in srgb, var(--overlay-surface) 55%, transparent);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-    border: 1px dashed color-mix(in srgb, var(--accent) 75%, transparent);
     border-radius: var(--r-xs);
+    outline: 1px solid var(--capture-line);
+    box-shadow: 0 0 0 2px var(--capture-halo), 0 0 0 3px rgba(0, 0, 0, 0.25);
     z-index: 100;
     padding: 0;
 }
 
 .text-drag-handle {
     position: absolute;
-    top: -20px;
-    left: -1px;
-    cursor: move;
-    padding: 2px 10px;
-    font-size: 10px;
-    color: var(--overlay-text);
-    user-select: none;
+    bottom: calc(100% + 6px);
+    left: -2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 20px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-sm);
     background: var(--overlay-surface);
-    border: 1px dashed color-mix(in srgb, var(--accent) 75%, transparent);
-    border-bottom: none;
-    border-radius: var(--r-xs) var(--r-xs) 0 0;
-    display: inline-block;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    color: var(--overlay-text-dim);
+    cursor: move;
+}
+
+.text-drag-handle:hover {
+    color: var(--overlay-text);
+}
+
+.text-drag-handle svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+    /* The handle itself is what the drag starts on (snipper.js compares e.target). */
+    pointer-events: none;
 }
 
 .text-input-field {
@@ -439,75 +135,71 @@ button:focus-visible,
     -webkit-user-select: text;
     background: transparent;
     border: none;
-    padding: 6px 10px;
-    color: #fff;
-    font-size: 16px;
+    /* commitText draws with the same: this padding, Arial, and the size styleTextBox sets. */
+    padding: 3px 10px;
     font-family: Arial, sans-serif;
     outline: none;
     min-width: 200px;
     max-width: 800px;
-    min-height: 24px;
     resize: none;
     overflow: hidden;
-    line-height: 1.4;
     display: block;
     white-space: pre;
     /* Prevents auto-wrapping */
 }
 
 .text-input-field::placeholder {
-    color: #6e6e6e;
+    /* The ink itself, so it shows on whatever the ink shows on. */
+    color: currentColor;
+    opacity: 0.6;
 }
 
 /* Tamam / İptal ikonları metin kutusunun DIŞINDA — hemen altına, sağa hizalı.
-   Kutunun içinde yer kaplamıyorlar (☰ tutamacı gibi kutu dışında konumlu). */
+   Kutunun içinde yer kaplamıyorlar (tutamaç gibi kutu dışında konumlu). */
 .text-input-actions {
     position: absolute;
     top: 100%;
-    right: 0;
-    margin-top: 4px;
+    right: -2px;
+    margin-top: 6px;
     display: flex;
-    gap: 6px;
+    gap: var(--sp-2);
 }
 
 .text-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     padding: 0;
-    border-radius: var(--r-xs);
-    border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-sm);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
     cursor: pointer;
-    user-select: none;
 }
 
 .text-btn svg {
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
     display: block;
+    stroke-width: 2.4;
 }
 
 .text-btn-ok {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.text-btn-ok:hover,
+.text-btn-ok:active {
+    background: var(--accent-solid-hover);
 }
 
 /* Kutu dışında durduğu için şeffaf değil, kendi yüzey rengiyle görünür. */
 .text-btn-cancel {
     background: var(--overlay-surface);
     color: var(--overlay-text);
-}
-
-/* Genel `button:hover` (bg=overlay-hover, color=overlay-text) bu ikon düğmelerinin
-   kimliğini eziyordu: Tamam hover'da moru ve beyaz tiki kaybedip griye dönüyordu.
-   Varyant bazında, daha yüksek özgüllükle geri veriyoruz. */
-.text-btn-ok:hover,
-.text-btn-ok:active {
-    background: color-mix(in srgb, var(--accent) 82%, #000);
-    color: #fff;
 }
 
 /* ✕ bir kapatma/vazgeçme eylemi — uygulamanın kapatma düğmesi (#btn-close) gibi
@@ -519,8 +211,121 @@ button:focus-visible,
 }
 
 .text-btn-cancel:active {
-    background: var(--danger-solid);
-    border-color: var(--danger-solid);
+    background: var(--danger-solid-hover);
+    border-color: var(--danger-solid-hover);
     color: #fff;
-    filter: brightness(0.9);
+}
+
+/* ── Loupe ─────────────────────────────────────────────────────────────────── */
+
+/* Pixels, colour, place. Shown and moved by snipper.js; the size of the magnified area is
+   repeated there (LOUPE_W, LOUPE_H). */
+.loupe {
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: none;
+    box-sizing: border-box;
+    width: 138px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    background: var(--overlay-surface);
+    box-shadow: var(--overlay-shadow);
+    color: var(--overlay-text);
+    font-size: var(--fs-xs);
+    line-height: 1.3;
+    white-space: nowrap;
+    z-index: 10000;
+    pointer-events: none;
+}
+
+.loupe canvas {
+    display: block;
+    width: 136px;
+    height: 104px;
+}
+
+.loupe-info {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 10px 10px;
+    border-top: 1px solid var(--overlay-border);
+}
+
+.loupe-color {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+
+.loupe-swatch {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px var(--overlay-ring);
+}
+
+.loupe-pos {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+
+/* Each mode leads with what it is used for: where the pointer is, or which colour. */
+body:not(.color-mode) .loupe-pos {
+    order: -1;
+    font-weight: var(--fw-semibold);
+}
+
+body:not(.color-mode) .loupe-color {
+    color: var(--overlay-text-dim);
+}
+
+body.color-mode .loupe-color {
+    font-size: 14px;
+    font-weight: var(--fw-semibold);
+}
+
+body.color-mode .loupe-swatch {
+    width: 18px;
+    height: 18px;
+}
+
+body.color-mode .loupe-pos {
+    color: var(--overlay-text-dim);
+}
+
+.loupe-hint {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-height: 18px;
+    margin-top: 1px;
+    color: var(--overlay-text-dim);
+}
+
+body.color-mode .loupe-hint-key,
+body:not(.color-mode) .loupe-hint-click,
+.loupe:not(.copied) .loupe-copied,
+.loupe.copied .loupe-hint:not(.loupe-copied) {
+    display: none;
+}
+
+.loupe-copied {
+    color: var(--overlay-success);
+    font-weight: var(--fw-semibold);
+}
+
+.loupe-copied svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }

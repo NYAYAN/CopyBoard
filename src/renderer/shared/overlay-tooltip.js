@@ -52,9 +52,12 @@
         (root || document).querySelectorAll('[title]').forEach((el) => {
             el.dataset.tip = el.getAttribute('title');
             el.removeAttribute('title'); // stop the invisible native one from ever showing
+            // The title was also the only name an icon button had for a screen reader.
+            if (!el.hasAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', el.dataset.tip);
             el.addEventListener('mouseenter', () => {
                 if (timer) clearTimeout(timer);
-                timer = setTimeout(() => show(el), DELAY_MS);
+                // Not over the panel the button has just opened.
+                timer = setTimeout(() => { if (!el.classList.contains('open')) show(el); }, DELAY_MS);
             });
             el.addEventListener('mouseleave', hide);
             el.addEventListener('click', hide);

@@ -185,20 +185,24 @@ function Find-Element([string]$Id, [string]$Name) {
         }
     } catch [System.Windows.Automation.ElementNotAvailableException] { }
 }
-# Yazısında bu geçen bir öğe var mı. Listenin satırları tek öğe: adında saat da yazıyor.
-function Test-Text($fragment) {
+# Yazısında bu geçen öğe. Listenin satırları tek öğe: adında saat da yazıyor. Tıklanacaksa
+# ekranda yeri olan aranıyor (-OnScreen); aynı metin gizli bir pencerede de durabiliyor.
+function Find-Text($fragment, [switch]$OnScreen) {
     try {
         foreach ($w in $automation::RootElement.FindAll('Children', (New-Condition $automation::ProcessIdProperty $script:app.Id))) {
             foreach ($e in $w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)) {
-                if ($e.Current.Name -like "*$fragment*") { return $true }
+                if ($e.Current.Name -like "*$fragment*" -and -not ($OnScreen -and $e.Current.BoundingRectangle.IsEmpty)) { return $e }
             }
         }
     } catch [System.Windows.Automation.ElementNotAvailableException] { }
-    return $false
 }
-function Wait-Element($seconds, [string]$Id, [string]$Name) {
+function Test-Text($fragment) { $null -ne (Find-Text $fragment) }
+function Wait-Element($seconds, [string]$Id, [string]$Name, [string]$Text) {
     $script:element = $null
-    $null = Wait-Until $seconds { $script:element = Find-Element -Id $Id -Name $Name; $null -ne $script:element }
+    $null = Wait-Until $seconds {
+        $script:element = if ($Text) { Find-Text $Text -OnScreen } else { Find-Element -Id $Id -Name $Name }
+        $null -ne $script:element
+    }
     $script:element
 }
 function Invoke-Click($element) {
@@ -344,6 +348,30 @@ function Test-QuickPaste {
         if ($close -eq 'Esc') { [Native]::Press($esc) } else { [Native]::Press($ctrl, $shift, $keyV) }
         Add-Check ($open -and (Wait-Until 2 { -not (Get-Picker) })) "${close} seçiciyi kapattı"
     }
+}
+
+# Yüzen araçta satıra tıklamak onu kopyalıyor; ardından Ctrl+V yazılan yere gelmeli. Öndeki
+# pencere yeni açılıyor: öne geçtiğini görünmeden önce bildiriyor ve 3.4.0'da klavye ondan
+# önceki pencereye dönüyordu.
+function Test-Widget {
+    foreach ($copy in 'yuzen aractan', 'ondan sonraki kopya') { Set-Clipboard $copy; Start-Sleep -Milliseconds 2500 }
+    Open-Front
+    foreach ($id in 'widget-main', 'btn-snippet') {
+        $button = Wait-Element 8 -Id $id
+        if (-not $button) { Show-Windows 'ekrandaki pencereler'; Add-Check $false "yüzen araçta $id bulundu"; return }
+        Invoke-Click $button
+        Start-Sleep 1
+    }
+    Save-Screenshot 'yuzen-arac'
+    $row = Wait-Element 5 -Text 'yuzen aractan'
+    if (-not $row) { Add-Check $false 'yüzen aracın listesinde kopyalanan metin var'; return }
+    Invoke-Click $row
+    Add-Check (Wait-Until 3 { (Get-ClipboardText) -eq 'yuzen aractan' }) 'yüzen araçta satıra tıklayınca kopyalandı'
+    Add-Check (Wait-Until 3 { (Get-Front).active }) 'klavye, yeni açılmış pencereye geri döndü'
+    [Native]::Press($ctrl, $keyV)
+    Add-Check (Wait-Until 3 { (Get-Front).text -like '*yuzen aractan*' }) 'ardından Ctrl+V yazılan yere yapıştırdı'
+    $w = Get-Front
+    [Native]::Click($w.x + 400, $w.y + 400) # araç kapansın
 }
 
 function Test-MainWindow {
@@ -637,7 +665,7 @@ function Test-Videos {
 Say "ekran $($screen.Width)x$($screen.Height)"
 try {
     if (Update-FromInstalled) {
-        foreach ($test in 'Test-Taskbar', 'Test-QuickPaste', 'Test-MainWindow', 'Test-Screenshot', 'Test-FullScreen', 'Test-PrintScreen', 'Test-ReadText', 'Test-ScrollCapture', 'Test-Videos') {
+        foreach ($test in 'Test-Taskbar', 'Test-QuickPaste', 'Test-Widget', 'Test-MainWindow', 'Test-Screenshot', 'Test-FullScreen', 'Test-PrintScreen', 'Test-ReadText', 'Test-ScrollCapture', 'Test-Videos') {
             # Birinin düşmesi ötekileri durdurmasın.
             try { & $test } catch { Save-Screenshot 'beklenmedik-hata'; Add-Check $false "${test}: $($_.Exception.Message)"; [Native]::Press($esc) }
         }

@@ -77,13 +77,15 @@ sınıyor; bu, kullanıcının alacağı **paketin kendisini** kullanıyor:
    bir sunucu geçiyor (`test/e2e/prepare.mjs`).
 2. Yeni sürüm kullanılır: hızlı yapıştır (Mac'te tam ekran uygulamada ve ikinci ekranda
    da), ana pencere ve güncellemeden önceki geçmiş, ekran görüntüsü, metin okuma,
-   kaydırmalı yakalama, video kaydı ve bildirimi, Windows'ta görev çubuğu düğmesi.
+   kaydırmalı yakalama, video kaydı ve bildirimi, Windows'ta görev çubuğu düğmesi ve yüzen
+   aracın listesinden seçip yazılan yere yapıştırma.
    Kaydedilen her video denetleniyor; kaydırmalı yakalamada panoya kopyalanan resim,
    kaydırılan sayfayla satır satır karşılaştırılıyor (`test/e2e/scroll-page.mjs`).
 
 **Sınanmayanlar:** renk kodu alma, görüntüleyici (çizim, kırpma, karşılaştırma), favoriler
-ve notlar, yüzen araç, ayarlar, kayıtta ses. Yeşil sonuç bunlar için bir şey söylemez;
-sürümde bunlardan biri değiştiyse yayından önce elle bakılmalı.
+ve notlar, yüzen aracın kalanı (Mac'te hiçbiri), ayarlar, kayıtta ses. Yeşil sonuç
+bunlar için bir şey söylemez; sürümde bunlardan biri değiştiyse yayından önce elle
+bakılmalı.
 
 **Sonuç** koşunun özet sayfasında (Actions → koşu): düşen denetimler tek tek yazıyor.
 Ekran görüntüleri, uygulamanın günlüğü ve ayrıntı koşunun `sinama-…` dosyalarında, 14 gün.

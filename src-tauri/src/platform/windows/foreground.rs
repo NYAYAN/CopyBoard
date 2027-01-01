@@ -3,9 +3,13 @@
 //! Görev çubuğuna ya da tepsi simgesine tıklandığı anda ön plan kabuğa, oradan da menüyü
 //! açan bize geçiyor; "az önce nereye yazıyordu" artık sorulamıyor. Z düzeni de cevap
 //! değil: her zaman üstte duran bir araç en tepede görünüyor. Windows her ön plan
-//! değişimini bildiriyor, sonuncusu burada duruyor.
+//! değişimini bildiriyor, son birkaçı burada duruyor.
+//!
+//! Hangisinin kullanıcının penceresi olduğuna bildirim geldiğinde değil, sorulduğunda
+//! bakılıyor: yeni açılan bir pencere öne geçtiğini ekranda görünmeden önce bildirebiliyor.
+//! O anda elenince klavye bir önceki pencereye dönüyordu.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Mutex;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -23,11 +27,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const SHELL_CLASSES: [&str; 3] =
     ["Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow", "ForegroundStaging"];
 
-static LAST: AtomicIsize = AtomicIsize::new(0);
+/// Öne geçenler, en yenisi başta. Kabuğun yüzeyleri de giriyor; hepsi arka arkaya açılsa da
+/// kullanıcının penceresini dışarı itemiyorlar.
+static RECENT: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+const KEPT: usize = 16;
 
 /// İzlemeyi başlatır. Ana thread'den, açılışta bir kez: bildirimler onun kuyruğuna düşüyor.
 pub fn watch() {
-    // SAFETY: geri çağrı yalnız bir atomik yazıyor; kanca süreçle birlikte ölüyor.
+    // SAFETY: geri çağrı yalnız kısa bir listeye yazıyor; kanca süreçle birlikte ölüyor.
     let hook = unsafe {
         remember(GetForegroundWindow());
         SetWinEventHook(
@@ -58,9 +65,13 @@ unsafe extern "system" fn on_foreground(
 }
 
 fn remember(hwnd: HWND) {
-    if is_app_window(hwnd) {
-        LAST.store(hwnd.0 as isize, Ordering::Release);
-    }
+    push(&mut RECENT.lock().unwrap_or_else(|e| e.into_inner()), hwnd.0 as isize);
+}
+
+fn push(recent: &mut Vec<isize>, hwnd: isize) {
+    recent.retain(|h| *h != hwnd);
+    recent.insert(0, hwnd);
+    recent.truncate(KEPT);
 }
 
 /// Başka bir uygulamaya ait, ekranda duran, kullanıcının yazabileceği bir pencere mi?
@@ -91,15 +102,17 @@ fn is_app_window(hwnd: HWND) -> bool {
 
 /// Kullanıcının çalıştığı pencere: öndeki, öndeki biz ya da kabuksa en son çalıştığı.
 pub fn user_window() -> Option<isize> {
-    // SAFETY: saf sorgular.
-    unsafe {
-        let front = GetForegroundWindow();
-        if is_app_window(front) {
-            return Some(front.0 as isize);
-        }
-        let last = HWND(LAST.load(Ordering::Acquire) as *mut core::ffi::c_void);
-        (is_app_window(last) && !IsIconic(last).as_bool()).then_some(last.0 as isize)
+    // SAFETY: saf sorgu.
+    let front = unsafe { GetForegroundWindow() };
+    if is_app_window(front) {
+        return Some(front.0 as isize);
     }
+    let recent = RECENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    recent.into_iter().find(|h| {
+        let hwnd = HWND(*h as *mut core::ffi::c_void);
+        // SAFETY: saf sorgu.
+        is_app_window(hwnd) && !unsafe { IsIconic(hwnd) }.as_bool()
+    })
 }
 
 /// Ön planı kullanıcının penceresine bırakır; zaten ondaysa işlemsiz.
@@ -131,5 +144,31 @@ pub fn let_next_app_in_front() {
     // SAFETY: yalnız izin veriyor.
     if let Err(e) = unsafe { AllowSetForegroundWindow(ASFW_ANY) } {
         log::debug!("ön plan izni verilemedi: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_son_gecen_basta_bir_pencere_bir_kez() {
+        let mut recent = Vec::new();
+        for h in [1, 2, 1, 3] {
+            push(&mut recent, h);
+        }
+        assert_eq!(recent, [3, 1, 2]);
+    }
+
+    #[test]
+    fn kabuk_yuzeyleri_kullanicinin_penceresini_itemiyor() {
+        let mut recent = Vec::new();
+        push(&mut recent, 1);
+        for h in 2..=KEPT as isize {
+            push(&mut recent, h);
+        }
+        assert_eq!(recent.last(), Some(&1));
+        push(&mut recent, 99);
+        assert_eq!(recent.len(), KEPT, "liste büyüyüp gitmiyor");
     }
 }

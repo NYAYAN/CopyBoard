@@ -80,6 +80,14 @@
         invoke('debug_log', { message: `[unhandled] ${e.reason}` }).catch(() => {});
     });
 
+    // ── Tarayıcının kendi menüsü ─────────────────────────────────────────────
+    // Sağ tıkta Yenile, Yazdır, "Resmi farklı kaydet" çıkıyordu: görüntüleyicide resmi
+    // çizilenler olmadan kaydediyor, seçim ekranında sayfayı yeniliyordu. Yazı kutusunda ve
+    // seçili yazıda duruyor; orada kes, kopyala ve yapıştır işe yarıyor.
+    window.addEventListener('contextmenu', (e) => {
+        if (!e.target.closest(':read-write') && !String(window.getSelection())) e.preventDefault();
+    });
+
     // ── window.close() ──────────────────────────────────────────────────────
     // Electron'da bir BrowserWindow sayfası `window.close()` deyince pencere
     // kapanıyordu; güncelleme diyaloğu ("Daha Sonra") buna dayanıyor. WKWebView

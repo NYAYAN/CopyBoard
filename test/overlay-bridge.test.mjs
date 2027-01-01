@@ -24,9 +24,10 @@ const source = await readFile(path.join(
 // Loads the bridge into a page stand-in: `calls` is what it told the app, `emit` delivers an
 // event to it, `frame` runs one animation frame. `guard` plays canvas-guard.js; `storage` is
 // what survives a reload.
-function openPage({ platform = 'win32', label = 'capture-0', guard, storage = new Map() } = {}) {
+function openPage({ platform = 'win32', label = 'capture-0', guard, storage = new Map(), selection = '' } = {}) {
     const calls = [];
     const listeners = new Map();
+    const handlers = {};
     const style = {};
     let frames = [];
     let reloads = 0;
@@ -37,7 +38,8 @@ function openPage({ platform = 'win32', label = 'capture-0', guard, storage = ne
             event: { listen: async (name, handler) => { listeners.set(name, handler); } },
             webviewWindow: { getCurrentWebviewWindow: () => ({ label }) },
         },
-        addEventListener() {},
+        addEventListener(type, handler) { handlers[type] = handler; },
+        getSelection: () => selection,
         document: { documentElement: { style } },
         location: { pathname: '/snipper/snipper.html', search: '?n=1', reload: () => { reloads++; } },
         sessionStorage: {
@@ -60,6 +62,7 @@ function openPage({ platform = 'win32', label = 'capture-0', guard, storage = ne
         listens: (name) => listeners.has(name),
         emit: (name, payload) => listeners.get(name)({ payload }),
         frame: () => { const due = frames; frames = []; due.forEach((cb) => cb()); },
+        handlers,
     };
 }
 
@@ -162,4 +165,19 @@ test('windows that are built for each use are left alone', async (t) => {
             assert.deepEqual([page.reloads(), shows(page)], [0, ['snip_ready']]);
         });
     }
+});
+
+// "Save image as" on a picture that was drawn on saved it without what was drawn.
+test('a right click brings up the browser\'s own menu only where there is text to work with', () => {
+    const rightClick = (page, { writing = false } = {}) => {
+        let shown = true;
+        page.handlers.contextmenu({
+            target: { closest: (selector) => (writing && selector === ':read-write' ? {} : null) },
+            preventDefault: () => { shown = false; },
+        });
+        return shown;
+    };
+    assert.equal(rightClick(openPage()), false);
+    assert.equal(rightClick(openPage(), { writing: true }), true);
+    assert.equal(rightClick(openPage({ selection: 'copied from here' })), true);
 });

@@ -32,7 +32,7 @@ pub const TOGGLE_GUARD_MS: u128 = 400;
 pub struct Runtime {
     /// Pano izleyicisinin kendi yazdığımız değeri "yeni kopya" sanmasını engeller.
     pub last_text: String,
-    /// Son yakalama kipi: `draw` | `ocr` | `color` | `video` | `scroll`.
+    /// Son yakalama kipi: `draw` | `ocr` | `color` | `video` | `scroll` | `full`.
     pub last_mode: String,
     pub is_capturing: bool,
 
@@ -133,10 +133,24 @@ impl<'a> Settings<'a> {
         map.insert(key.as_str().into(), serde_json::Value::Bool(enabled));
         self.store.set("shortcutsEnabled", serde_json::Value::Object(map));
     }
+
+    /// Kullanıcı bu kısayola hiç dokunmadı mı? (Dokunduysa boş bile olsa kayıtlıdır.)
+    pub fn shortcut_is_default(&self, key: ShortcutKey) -> bool {
+        self.store.get_value(key.store_key()).is_none()
+    }
+
+    /// Print Screen tuşunun çalıştırdığı eylem (yalnız Windows). `None`: tuş Windows'un.
+    pub fn print_screen(&self) -> Option<ShortcutKey> {
+        ShortcutKey::from_name(&self.store.get("printScreenKey", String::new()))
+    }
+
+    pub fn set_print_screen(&self, action: Option<ShortcutKey>) {
+        self.store.set("printScreenKey", action.map_or("off", ShortcutKey::as_str));
+    }
 }
 
-/// Yedi global kısayol. `store_key()` Electron'un yazdığı anahtarlarla BİREBİR aynı
-/// olmak zorunda — göç dosyayı olduğu gibi kopyalıyor.
+/// Global kısayollar. `store_key()` Electron'un yazdığı anahtarlarla BİREBİR aynı olmak
+/// zorunda — göç dosyayı olduğu gibi kopyalıyor. `Full` Electron'da yok.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShortcutKey {
     List,
@@ -146,10 +160,11 @@ pub enum ShortcutKey {
     Color,
     Scroll,
     Paste,
+    Full,
 }
 
 impl ShortcutKey {
-    pub const ALL: [ShortcutKey; 7] = [
+    pub const ALL: [ShortcutKey; 8] = [
         ShortcutKey::List,
         ShortcutKey::Draw,
         ShortcutKey::Video,
@@ -157,7 +172,12 @@ impl ShortcutKey {
         ShortcutKey::Color,
         ShortcutKey::Scroll,
         ShortcutKey::Paste,
+        ShortcutKey::Full,
     ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == name)
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -168,6 +188,7 @@ impl ShortcutKey {
             ShortcutKey::Color => "color",
             ShortcutKey::Scroll => "scroll",
             ShortcutKey::Paste => "paste",
+            ShortcutKey::Full => "full",
         }
     }
 
@@ -180,6 +201,7 @@ impl ShortcutKey {
             ShortcutKey::Color => "globalShortcutColor",
             ShortcutKey::Scroll => "globalShortcutScroll",
             ShortcutKey::Paste => "globalShortcutPaste",
+            ShortcutKey::Full => "globalShortcutFull",
         }
     }
 
@@ -192,6 +214,9 @@ impl ShortcutKey {
             ShortcutKey::Color => "Alt+3",
             ShortcutKey::Scroll => "Alt+4",
             ShortcutKey::Paste => "CommandOrControl+Shift+V",
+            // Türkçe-Q Mac klavyesinde Option+0 `}` yazıyor; güncelleme onu elinden almasın.
+            ShortcutKey::Full if cfg!(target_os = "macos") => "Alt+Shift+0",
+            ShortcutKey::Full => "Alt+0",
         }
     }
 }
@@ -231,6 +256,17 @@ mod tests {
         assert_eq!(ShortcutKey::Color.store_key(), "globalShortcutColor");
         assert_eq!(ShortcutKey::Scroll.store_key(), "globalShortcutScroll");
         assert_eq!(ShortcutKey::Paste.store_key(), "globalShortcutPaste");
+    }
+
+    #[test]
+    fn print_screen_kendiliginden_windowsta_kaliyor() {
+        let s = AppState::new(store().0);
+        let set = s.settings();
+        assert_eq!(set.print_screen(), None);
+        set.set_print_screen(Some(ShortcutKey::Full));
+        assert_eq!(set.print_screen(), Some(ShortcutKey::Full));
+        set.set_print_screen(None);
+        assert_eq!(set.print_screen(), None);
     }
 
     #[test]

@@ -349,6 +349,18 @@
                         </div>
                     </div>
                     <div class="set-row">
+                        <label class="set-label" for="full-shortcut-input">
+                            <span class="set-title">Tüm ekran</span>
+                            <span class="set-desc">Seçim sormadan farenin olduğu ekranı kopyalar</span>
+                        </label>
+                        <div class="shortcut-control">
+                            <input type="text" id="full-shortcut-input" class="control shortcut"
+                                placeholder="Tuşlara basın" readonly autocomplete="off" spellcheck="false">
+                            <input type="checkbox" id="full-shortcut-enabled" class="switch sm"
+                                aria-label="Kısayolu aç/kapa">
+                        </div>
+                    </div>
+                    <div class="set-row">
                         <label class="set-label" for="ocr-shortcut-input">
                             <span class="set-title">Metin oku (OCR)</span>
                             <span class="set-desc">Ekrandaki yazıları metne çevirip kopyalar</span>
@@ -407,6 +419,17 @@
                             <input type="checkbox" id="paste-shortcut-enabled" class="switch sm"
                                 aria-label="Kısayolu aç/kapa">
                         </div>
+                    </div>
+                    <div class="set-row" id="print-screen-row">
+                        <label class="set-label" for="print-screen-select">
+                            <span class="set-title">Print Screen tuşu</span>
+                            <span class="set-desc">Klavyedeki PrtSc tuşuna basınca açılacak araç</span>
+                        </label>
+                        <select id="print-screen-select" class="control select">
+                            <option value="off">Windows'a bırak</option>
+                            <option value="draw">Çizim modu</option>
+                            <option value="full">Tüm ekran</option>
+                        </select>
                     </div>
                     <p class="set-note">Parola alanlarında macOS klavyeyi o uygulamaya kilitler (Secure Input) ve hızlı
                         yapıştır kısayolu çalışmaz — paneli tepsi menüsünden açın.</p>
@@ -587,7 +610,7 @@
         </section>
     </div>
 
-    <!-- One confirm dialog for every destructive action; the caller fills in the wording.
+    <!-- One confirm dialog for everything that asks first; the caller fills in the wording.
          See modules/modals.js — confirmAction() resolves to true/false. -->
     <div id="confirm-modal" class="modal-overlay hidden">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">

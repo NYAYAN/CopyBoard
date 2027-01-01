@@ -41,6 +41,29 @@ pub struct Frame {
     pub height: u32,
 }
 
+impl Frame {
+    /// Seçim ekranına uğramadan panoya ve galeriye giden kare.
+    pub fn into_png(mut self) -> Option<Vec<u8>> {
+        if !RAW {
+            return Some(self.bytes);
+        }
+        // Dördüncü baytı ekran kartı dolduruyor ve güvenilmez; ekran her zaman opak.
+        for pixel in self.bytes.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        encode_png(&self.bytes, self.width, self.height)
+    }
+}
+
+fn encode_png(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    let mut png = Vec::with_capacity((w * h / 8) as usize);
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(rgba, w, h, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    Some(png)
+}
+
 /// Bir monitörü FİZİKSEL piksel çözünürlüğünde yakalar.
 pub fn capture_monitor(target: &MonitorInfo, index: usize) -> Option<Frame> {
     let (want_w, want_h) = target.physical_size();
@@ -113,13 +136,21 @@ fn try_capture(target: &MonitorInfo, index: usize) -> Option<Frame> {
         return Some(Frame { bytes: image.into_raw(), width: w, height: h });
     }
 
-    let mut png = Vec::with_capacity((w * h / 8) as usize);
-    {
-        use image::ImageEncoder;
-        image::codecs::png::PngEncoder::new(&mut png)
-            .write_image(raw, w, h, image::ExtendedColorType::Rgba8)
-            .ok()?;
-    }
+    Some(Frame { bytes: encode_png(raw, w, h)?, width: w, height: h })
+}
 
-    Some(Frame { bytes: png, width: w, height: h })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn dogrudan_alinan_kare_opak() {
+        // Yarı saydam bir resim yapıştırıldığı yerde soluk ya da siyah görünürdü.
+        let frame = Frame { bytes: vec![10, 20, 30, 0, 40, 50, 60, 128], width: 2, height: 1 };
+        let png = frame.into_png().unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.dimensions(), (2, 1));
+        assert_eq!(image.into_raw(), [10, 20, 30, 255, 40, 50, 60, 255]);
+    }
 }

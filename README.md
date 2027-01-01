@@ -39,6 +39,7 @@ CopyBoard, günlük iş akışınızı hızlandırmak ve verimliliğinizi artır
 
 ### 📸 4. Ekran Alıntısı Aracı (Snipping Tool)
 - **Hızlı Seçim:** Ekranın dilediğiniz bölümünü seçin.
+- **Tüm Ekran:** Seçim ekranındaki **Tüm ekran** düğmesi (ya da `Enter`) farenin olduğu ekranın tamamını seçer. `Alt + 0` seçim ekranını hiç açmadan doğrudan panoya kopyalar.
 - **Çizim Araçları:**
   - ✏️ **Kalem:** Serbest çizim yapın.
   - ⬜ **Şekiller:** Kare, Daire ve Ok işaretleri ekleyin.
@@ -174,12 +175,15 @@ Aşağıdaki görüntüler uygulamanın kendi arayüz kodundan üretilmiştir; i
 | `Alt / Option + V` | **Pano Listesi** | Pano geçmişi ve favoriler penceresini açar. |
 | `Cmd / Ctrl + Shift + V` | **Hızlı Yapıştır** | İmlecin yanında açılır, seçtiğiniz öğeyi odaktaki alana yapıştırır. |
 | `Alt / Option + 9` | **Ekran Görüntüsü** | Ekran alıntısı aracını başlatır. |
+| `Alt + 0` (macOS: `Option + Shift + 0`) | **Tüm Ekran** | Farenin olduğu ekranı seçim sormadan panoya kopyalar. |
 | `Alt / Option + 8` | **Video Kaydı** | Video kaydı arayüzünü açar. |
 | `Alt / Option + 2` | **OCR (Metin Oku)** | Ekrandan metin okuma aracını başlatır. |
 | `Alt / Option + 3` | **Renk Kodu Al** | Ekrandaki bir pikselin renk kodunu kopyalar. |
 | `Alt / Option + 4` | **Kaydırmalı Yakalama** | Uzun sayfaları kaydırarak tek görüntüde birleştirir. |
 
 > **Not:** Bu kısayolların hepsi ayarlardan yeniden tanımlanabilir ve tek tek kapatılabilir.
+
+> **Print Screen (Windows):** Bu tuş normalde Windows'un kendi aracını açar. **Ayarlar → Kısayollar → Print Screen tuşu** satırından ekran alıntısına ya da tüm ekrana verebilirsiniz; önce onayınız sorulur, istediğiniz an Windows'a geri bırakabilirsiniz. `Alt + PrtSc` ve `Win + Shift + S` her zaman Windows'ta kalır. Yönetici olarak çalışan bir pencere öndeyken Print Screen'i de Windows alır.
 
 ### Pano listesinde
 
@@ -206,7 +210,8 @@ Aşağıdaki görüntüler uygulamanın kendi arayüz kodundan üretilmiştir; i
 
 | Kısayol | İşlev |
 |---------|-------|
-| `Cmd / Ctrl + C` veya `Enter` | Seçili alanı panoya kopyalar |
+| `Enter` | Seçim yokken ekranın tamamını seçer, seçim varken panoya kopyalar |
+| `Cmd / Ctrl + C` | Seçili alanı panoya kopyalar |
 | `Cmd / Ctrl + Z` | Son çizimi geri alır |
 | `C` | Büyütecin altındaki rengi kopyalar |
 | `ESC` | Araçtan çıkar |

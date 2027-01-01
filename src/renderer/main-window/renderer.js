@@ -56,6 +56,8 @@ async function fillMicDevices(selected) {
     // araması her satırın `hidden`ını kendisi yazıyor.
     if (settings.showTaskbarIcon == null) elements.taskbarRow.remove();
     else elements.taskbarCheck.checked = settings.showTaskbarIcon;
+    if (settings.printScreenKey == null) elements.printScreenRow.remove();
+    else elements.printScreenSelect.value = settings.printScreenKey;
     elements.incognitoCheck.checked = settings.clipboardPaused || false;
     elements.widgetCheck.checked = settings.showWidget;
     elements.widgetTransparentCheck.checked = settings.widgetTransparent;
@@ -86,13 +88,14 @@ async function fillMicDevices(selected) {
     elements.scrollShortcutInput.value = format(settings.globalShortcutScroll);
     elements.videoShortcutInput.value = format(settings.globalShortcutVideo);
     elements.pasteShortcutInput.value = format(settings.globalShortcutPaste);
+    elements.fullShortcutInput.value = format(settings.globalShortcutFull);
     if (settings.videoQuality) elements.videoQualitySelect.value = settings.videoQuality;
     fillMicDevices(settings.audioMicDevice || '');
     // Özetler kontrollerin değerinden okunuyor; ayarlar YAZILDIKTAN sonra kurulmalı.
     initSummaries();
 
     const enabled = settings.shortcutsEnabled || {};
-    ['list', 'draw', 'ocr', 'color', 'scroll', 'video', 'paste'].forEach(k => applyShortcutEnabled(k, enabled[k] !== false));
+    Object.keys(elements.shortcutToggles).forEach(k => applyShortcutEnabled(k, enabled[k] !== false));
 
     // The status bar spells out the delete shortcut, and its modifier differs per platform.
     document.querySelectorAll('.kbd-mod').forEach(el => { el.textContent = isMac ? '⌘' : 'Ctrl'; });

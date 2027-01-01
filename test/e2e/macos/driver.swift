@@ -206,6 +206,8 @@ enum Key {
     static let four: CGKeyCode = 21
     static let nine: CGKeyCode = 25
     static let eight: CGKeyCode = 28
+    static let zero: CGKeyCode = 29
+    static let enter: CGKeyCode = 36
     static let esc: CGKeyCode = 53
 }
 
@@ -540,6 +542,11 @@ func checkAfterCopy(_ what: String, _ galleryBefore: Int) {
     check(inGallery() - galleryBefore == 1, "\(what): galeriye bir kez eklendi (\(inGallery() - galleryBefore))")
 }
 
+func imageOnClipboard() -> NSBitmapImageRep? {
+    let data = NSPasteboard.general.data(forType: .png) ?? NSPasteboard.general.data(forType: .tiff)
+    return data.flatMap { NSBitmapImageRep(data: $0) }
+}
+
 /// Bölge seç → Kopyala: panoda tam o bölgenin resmi olmalı, karartması olmadan.
 func takeScreenshot() {
     openFront(fullScreen: false)
@@ -556,8 +563,7 @@ func takeScreenshot() {
     }
     click(center(copyButton))
     waitFor(6) { NSPasteboard.general.changeCount != before }
-    let data = NSPasteboard.general.data(forType: .png) ?? NSPasteboard.general.data(forType: .tiff)
-    let image = data.flatMap { NSBitmapImageRep(data: $0) }
+    let image = imageOnClipboard()
     let scale = CGFloat(CGDisplayCopyDisplayMode(CGMainDisplayID())?.pixelWidth ?? 0) / screen.width
     let expected = CGSize(width: screen.width * 0.35 * scale, height: screen.height * 0.3 * scale)
     let (w, h) = (image?.pixelsWide ?? 0, image?.pixelsHigh ?? 0)
@@ -568,6 +574,35 @@ func takeScreenshot() {
     let middle = image?.colorAt(x: w / 2, y: h / 2)?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
     check(middle > 0.95, String(format: "ekran görüntüsü: renkler doğru, karartma karışmamış (parlaklık %.2f)", middle))
     checkAfterCopy("ekran görüntüsü", filed)
+}
+
+/// `take` ekranın tamamını alıyor: pano ekran boyunda bir resim almalı.
+func takeWholeScreen(_ what: String, _ take: () -> Bool) {
+    openFront(fullScreen: false, text: what) // galeri bir öncekinin aynısı olan resmi atlıyor
+    let before = NSPasteboard.general.changeCount
+    let filed = inGallery()
+    guard take() else { return }
+    waitFor(8) { NSPasteboard.general.changeCount != before }
+    let image = imageOnClipboard()
+    let (w, h) = (image?.pixelsWide ?? 0, image?.pixelsHigh ?? 0)
+    let mode = CGDisplayCopyDisplayMode(CGMainDisplayID())
+    check(w > 0 && w == mode?.pixelWidth && h == mode?.pixelHeight, "\(what): ekranın tamamı panoda (\(w)x\(h))")
+    checkAfterCopy(what, filed)
+}
+
+func takeWholeScreens() {
+    takeWholeScreen("Option+Shift+0") {
+        press(Key.zero, [.maskAlternate, .maskShift])
+        return true
+    }
+    // Seçim ekranında ilk Enter bütün ekranı seçiyor, ikincisi kopyalıyor.
+    takeWholeScreen("Option+9, Enter, Enter") {
+        guard openOverlay("Option+9, Enter, Enter", Key.nine, on: screen) else { return false }
+        press(Key.enter)
+        pause(1)
+        press(Key.enter)
+        return true
+    }
 }
 
 /// Ekrandaki yazı panoya metin olarak gelmeli: dil dosyaları pakette ve okunuyor.
@@ -819,6 +854,7 @@ openFront(fullScreen: true)
 quickPaste("sonradan tam ekran", "sonradan tam ekrandan")
 passCaptureReminder()
 takeScreenshot()
+takeWholeScreens()
 readText()
 captureScrolling()
 recordVideos()

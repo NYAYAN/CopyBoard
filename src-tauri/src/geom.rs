@@ -152,6 +152,38 @@ pub fn cursor_position(app: &tauri::AppHandle) -> Option<(f64, f64)> {
     Some((p.x / scale, p.y / scale))
 }
 
+/// İmlecin yeri, "hangi ekranda?" sorusu için.
+///
+/// [`cursor_position`] ile [`MonitorInfo::contains`] Windows'ta karışık ölçekte İKİ ekranı
+/// birden gösterebiliyor: her monitörün mantıksal uzayı kendi ölçeğinde ve bu uzaylar
+/// örtüşüyor (bkz. [`physical_rect`]). Orada fiziksel piksel karşılaştırılıyor.
+#[derive(Clone, Copy, Debug)]
+pub struct Pointer {
+    x: f64,
+    y: f64,
+}
+
+impl Pointer {
+    pub fn read(app: &tauri::AppHandle) -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        let (x, y) = app.cursor_position().ok().map(|p| (p.x, p.y))?;
+        #[cfg(not(target_os = "windows"))]
+        let (x, y) = cursor_position(app)?;
+        Some(Self { x, y })
+    }
+
+    pub fn is_on(&self, m: &MonitorInfo) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            let (left, top, w, h) = physical_rect(m);
+            let (dx, dy) = (self.x - left as f64, self.y - top as f64);
+            (0.0..w as f64).contains(&dx) && (0.0..h as f64).contains(&dy)
+        }
+        #[cfg(not(target_os = "windows"))]
+        m.contains(self.x, self.y)
+    }
+}
+
 /// Electron `screen.getDisplayNearestPoint()` — nokta mantıksal koordinatta.
 pub fn monitor_nearest_point(app: &tauri::AppHandle, x: f64, y: f64) -> Option<MonitorInfo> {
     let monitors = all_monitors(app);
@@ -344,6 +376,20 @@ mod tests {
         // Hatanın kaynağı: b'nin mantıksal köşesi a'nın mantıksal dikdörtgeninin İÇİNDE —
         // nokta araması a'yı (×1) seçer ve overlay fiziksel 1280'e, yani a'nın üstüne düşer.
         assert!(a.contains(b.x, b.y));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn imlec_karisik_olcekte_tek_ekranda() {
+        // Yukarıdaki kurulum. Fiziksel (1500, 300) yalnız birincilde; mantıksalı ise ikisinin
+        // de içinde görünüyor.
+        let a = mon(0.0, 0.0, 1920.0, 1200.0, 1.0);
+        let b = mon(1280.0, 0.0, 1280.0, 720.0, 1.5);
+        let p = Pointer { x: 1500.0, y: 300.0 };
+        assert!(a.contains(p.x, p.y) && b.contains(p.x, p.y));
+        assert!(p.is_on(&a) && !p.is_on(&b));
+        let p = Pointer { x: 1920.0, y: 300.0 };
+        assert!(!p.is_on(&a) && p.is_on(&b));
     }
 
     #[test]

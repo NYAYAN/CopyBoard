@@ -114,19 +114,22 @@ pub fn give_to_user() {
     }
 }
 
+/// Öne çıkma iznini bize kazandırır. Windows bu izni son girdiyi alan sürece tanıyor; boş bir
+/// fare olayı son girdiyi bizim yapıyor (PowerToys'un da yolu), imleç kıpırdamıyor.
+pub fn earn_right() {
+    let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    // SAFETY: tek ve geçerli bir INPUT.
+    unsafe { SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32) };
+}
+
 /// Birazdan açılacak programa öne çıkma izni verir.
 ///
-/// Windows bu izni son girdiyi alan sürece tanıyor. Bildirim etkinleşmeyen bir pencere,
-/// tıklamasını da WebView2'nin süreci alıyor; izin bizde olmayınca oynatıcı ya da klasör
-/// kullanıcının penceresinin arkasında açılabiliyor. Boş bir fare olayı son girdiyi bizim
-/// yapıyor (PowerToys'un da yolu); imleç kıpırdamıyor.
+/// Bildirim etkinleşmeyen bir pencere, tıklamasını da WebView2'nin süreci alıyor; izin bizde
+/// olmayınca oynatıcı ya da klasör kullanıcının penceresinin arkasında açılabiliyor.
 pub fn let_next_app_in_front() {
-    let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
-    // SAFETY: tek ve geçerli bir INPUT; ikinci çağrı yalnız izin veriyor.
-    unsafe {
-        SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
-        if let Err(e) = AllowSetForegroundWindow(ASFW_ANY) {
-            log::debug!("ön plan izni verilemedi: {e}");
-        }
+    earn_right();
+    // SAFETY: yalnız izin veriyor.
+    if let Err(e) = unsafe { AllowSetForegroundWindow(ASFW_ANY) } {
+        log::debug!("ön plan izni verilemedi: {e}");
     }
 }

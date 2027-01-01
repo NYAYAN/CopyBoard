@@ -187,6 +187,9 @@ pub fn present(app: &tauri::AppHandle, window: &WebviewWindow, focus: bool) {
     let first = seen != size_of(window).map(|size| Shown { size, to_user: true });
     let veiled = first && veil(app, window, Veil::FirstShow { focus });
     if focus {
+        // Kayıtlı kısayol öne çıkma iznini kendisi veriyor, Print Screen'in kancası vermiyor.
+        // İzinsiz `set_focus` da çalışıyor, ama alttaki programa sahte bir Alt göndererek.
+        os::foreground::earn_right();
         let _ = window.show();
         let _ = window.set_focus();
     } else {

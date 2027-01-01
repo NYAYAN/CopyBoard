@@ -73,6 +73,7 @@ export const elements = {
     scrollShortcutInput: $('scroll-shortcut-input'),
     videoShortcutInput: $('video-shortcut-input'),
     pasteShortcutInput: $('paste-shortcut-input'),
+    fullShortcutInput: $('full-shortcut-input'),
     shortcutInputsByKey: {
         list: $('shortcut-input'),
         draw: $('image-shortcut-input'),
@@ -80,7 +81,8 @@ export const elements = {
         color: $('color-shortcut-input'),
         scroll: $('scroll-shortcut-input'),
         video: $('video-shortcut-input'),
-        paste: $('paste-shortcut-input')
+        paste: $('paste-shortcut-input'),
+        full: $('full-shortcut-input')
     },
     shortcutToggles: {
         list: $('shortcut-enabled'),
@@ -89,8 +91,11 @@ export const elements = {
         color: $('color-shortcut-enabled'),
         scroll: $('scroll-shortcut-enabled'),
         video: $('video-shortcut-enabled'),
-        paste: $('paste-shortcut-enabled')
+        paste: $('paste-shortcut-enabled'),
+        full: $('full-shortcut-enabled')
     },
+    printScreenRow: $('print-screen-row'),
+    printScreenSelect: $('print-screen-select'),
 
     // Modals
     confirmModal: $('confirm-modal'),

@@ -1,5 +1,5 @@
-//! Windows'a özgü davranışlar: pano formatları, SendInput, güç bildirimleri, OS teması
-//! ve odak çalmayan gösterim.
+//! Windows'a özgü davranışlar: pano formatları, SendInput, Print Screen, güç bildirimleri, OS
+//! teması ve odak çalmayan gösterim.
 
 #![allow(dead_code)]
 
@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod clipboard_formats;
 pub mod foreground;
 pub mod paste;
+pub mod print_screen;
 pub mod scroll;
 pub mod power;
 pub mod taskbar;

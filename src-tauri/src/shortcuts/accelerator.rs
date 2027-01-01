@@ -317,6 +317,7 @@ pub fn to_display(accelerator: &str) -> String {
                 "command" | "cmd" | "super" | "meta" => "Cmd".into(),
                 "control" | "ctrl" => "Ctrl".into(),
                 "option" => "Option".into(),
+                "printscreen" => "Print Screen".into(),
                 _ => KEYCAPS
                     .iter()
                     .find(|(c, _)| *c == raw)
@@ -338,6 +339,9 @@ mod tests {
         // güncelleme sonrası kaybeder.
         for accel in ["Alt+V", "Alt+9", "Alt+8", "Alt+2", "Alt+3", "Alt+4", "CommandOrControl+Shift+V"] {
             assert!(to_shortcut(accel).is_some(), "'{accel}' çevrilemedi");
+        }
+        for key in crate::state::ShortcutKey::ALL {
+            assert!(to_shortcut(key.default()).is_some(), "'{}' çevrilemedi", key.default());
         }
     }
 
@@ -457,6 +461,7 @@ mod tests {
         let cmd = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         assert_eq!(to_display("CommandOrControl+Shift+V"), format!("{cmd} + Shift + V"));
         assert_eq!(to_display("Alt+9"), "Alt + 9");
+        assert_eq!(to_display("PrintScreen"), "Print Screen");
         // Fiziksel kod adı yerine keycap
         assert_eq!(to_display("CommandOrControl+IntlBackslash"), format!("{cmd} + \""));
     }

@@ -60,8 +60,8 @@ const SETTINGS = {
     maxItems: 50, quickPasteCount: 20,
     globalShortcut: 'Alt+V', globalShortcutImage: 'Alt+9', globalShortcutVideo: 'Alt+8',
     globalShortcutOcr: 'Alt+2', globalShortcutColor: 'Alt+3', globalShortcutScroll: 'Alt+4',
-    globalShortcutPaste: 'CommandOrControl+Shift+V',
-    shortcutsEnabled: { list: true, draw: true, video: true, ocr: true, color: true, scroll: true, paste: true },
+    globalShortcutPaste: 'CommandOrControl+Shift+V', globalShortcutFull: 'Alt+0',
+    shortcutsEnabled: { list: true, draw: true, video: true, ocr: true, color: true, scroll: true, paste: true, full: true },
     autoStart: true, videoQuality: 'high', clipboardPaused: false,
     showWidget: true, widgetTransparent: false, widgetColor: '#8957e5',
     widgetOpacity: 100, widgetScale: 100

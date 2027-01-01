@@ -40,6 +40,11 @@ const RESERVED_KEYS: [&str; 5] = ["C", "V", "X", "A", "Z"];
 /// için tutuluyor.
 static LIVE: Mutex<Option<HashMap<String, ShortcutKey>>> = Mutex::new(None);
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
+
+/// Print Screen'in sahibi ile kayıtlı ayar birlikte değişiyor; art arda gelen iki istek
+/// birbirinin arasına girmesin.
+static PRINT_SCREEN_TURN: Mutex<()> = Mutex::new(());
+
 /// Askıya alma nesli — 60 sn'lik güvenlik ağının eski bir askıya almayı geri
 /// almasını engelliyor.
 static SUSPEND_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -86,7 +91,19 @@ fn dispatch(app: &tauri::AppHandle, key: ShortcutKey) {
         ShortcutKey::Scroll => crate::capture::start(app, "scroll"),
         ShortcutKey::Video => crate::capture::start(app, "video"),
         ShortcutKey::Paste => crate::windows::quickpaste::toggle(app),
+        ShortcutKey::Full => crate::capture::start(app, "full"),
     }
+}
+
+/// Basılan tuşun eylemini ana thread'e erteler (bkz. [`defer_to_main`]).
+fn pressed(app: &tauri::AppHandle, key: ShortcutKey) {
+    let at = std::time::Instant::now();
+    defer_to_main(app, move |h| {
+        // Aradaki süre ana thread'in doluluğu. "Kısayol tutukluk yapıyor" bildiriminde
+        // basışın hiç gelmediğini mi, geç mi işlendiğini yalnız bu satır ayırıyor.
+        log::info!("kısayol {}: basıştan +{} ms sonra işleniyor", key.as_str(), at.elapsed().as_millis());
+        dispatch(h, key)
+    });
 }
 
 /// Bir accelerator'ı OS'tan talep eder. Native-only tuşlar Carbon'a, kalanı Tauri'ye.
@@ -106,17 +123,9 @@ fn claim(app: &tauri::AppHandle, accel: &str, key: ShortcutKey) -> bool {
         // çalışır: Alt+9'a bir basış = iki ekran görüntüsü, Cmd+Shift+V = picker'ı
         // aç ve hemen kapat. Electron'un globalShortcut'ı yalnız basmada
         // tetiklediği için mevcut kodda böyle bir filtre yoktu.
-        if event.state != ShortcutState::Pressed {
-            return;
+        if event.state == ShortcutState::Pressed {
+            pressed(&handle, key);
         }
-        // Eklentinin kilidi altındayız — eylemi ertele (bkz. `defer_to_main`).
-        let pressed = std::time::Instant::now();
-        defer_to_main(&handle, move |h| {
-            // Aradaki süre ana thread'in doluluğu. "Kısayol tutukluk yapıyor" bildiriminde
-            // basışın hiç gelmediğini mi, geç mi işlendiğini yalnız bu satır ayırıyor.
-            log::info!("kısayol {}: basıştan +{} ms sonra işleniyor", key.as_str(), pressed.elapsed().as_millis());
-            dispatch(h, key)
-        });
     });
     match result {
         Ok(_) => true,
@@ -179,6 +188,25 @@ fn release(app: &tauri::AppHandle, accel: &str) {
     if let Some(shortcut) = accelerator::to_shortcut(accel) {
         let _ = app.global_shortcut().unregister(shortcut);
     }
+}
+
+/// Tuşu alır ve eyleme bağlar.
+fn bind(app: &tauri::AppHandle, accel: &str, key: ShortcutKey) -> bool {
+    let ok = claim(app, accel, key);
+    if ok {
+        live().as_mut().unwrap().insert(accel.to_string(), key);
+    }
+    ok
+}
+
+/// Tuşu bırakır; ama yalnız gerçekten bu eyleme bağlıysa. İki eylemin ayarında aynı tuş
+/// durabiliyor ve onu biri almış oluyor: ötekini değiştirmek çalışan tuşu öldürmemeli.
+fn unbind(app: &tauri::AppHandle, accel: &str, key: ShortcutKey) {
+    if live().as_ref().unwrap().get(accel) != Some(&key) {
+        return;
+    }
+    release(app, accel);
+    live().as_mut().unwrap().remove(accel); // askıya alma bunu diriltmesin
 }
 
 /// Yalnız Cmd/Ctrl + bir düzenleme tuşu mu? (Cmd+C, Ctrl+V, …) Bkz. [`RESERVED_KEYS`].
@@ -293,11 +321,33 @@ fn reset_unparseable(state: &AppState) -> Option<String> {
     first_reset
 }
 
+/// Güncellemeyle gelen bir kısayolun varsayılanı, kullanıcının başka bir eyleme verdiği tuş
+/// olabilir. Tuş kullanıcının seçtiği yerde kalıyor, yeni kısayol boş başlıyor; ayarlarda
+/// çalışmayan bir tuş durmuyor.
+fn yield_taken_defaults(state: &AppState) {
+    let settings = state.settings();
+    for key in ShortcutKey::ALL {
+        if !settings.shortcut_is_default(key) {
+            continue;
+        }
+        let mine = accelerator::to_shortcut(key.default());
+        let taken = ShortcutKey::ALL.into_iter().any(|other| {
+            !settings.shortcut_is_default(other)
+                && accelerator::to_shortcut(&settings.shortcut(other)) == mine
+        });
+        if taken {
+            log::info!("'{}' ({}) kullanıcının başka bir kısayolu — boş bırakıldı", key.default(), key.as_str());
+            settings.set_shortcut(key, "");
+        }
+    }
+}
+
 /// Açılışta tüm kısayolları kaydeder. Kapatılmış olanlar YALNIZ saklanır, kaydedilmez.
 pub fn register_all(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let reset_from = sanitize_persisted(&state);
     let unparseable_from = reset_unparseable(&state);
+    yield_taken_defaults(&state);
     let settings = state.settings();
 
     let mut paste_ok = true;
@@ -314,9 +364,8 @@ pub fn register_all(app: &tauri::AppHandle) {
         if is_reserved(&accel) {
             continue; // sanitize zaten sıfırlamış olmalı; bu son savunma
         }
-        let ok = claim(app, &accel, key);
+        let ok = bind(app, &accel, key);
         if ok {
-            live().as_mut().unwrap().insert(accel.clone(), key);
             registered.push(format!("{}={}", key.as_str(), accel));
         } else {
             failed.push(format!("{}={}", key.as_str(), accel));
@@ -325,6 +374,10 @@ pub fn register_all(app: &tauri::AppHandle) {
         if key == ShortcutKey::Paste {
             paste_ok = ok;
         }
+    }
+    if let Some(key) = settings.print_screen() {
+        let list = if watch_print_screen(app, Some(key)) { &mut registered } else { &mut failed };
+        list.push(format!("{}=PrintScreen", key.as_str()));
     }
 
     log::info!(
@@ -417,8 +470,7 @@ pub fn update(app: &tauri::AppHandle, key: ShortcutKey, accel: &str) {
     }
 
     let previous = settings.shortcut(key);
-    release(app, &previous);
-    live().as_mut().unwrap().remove(&previous);
+    unbind(app, &previous, key);
 
     // Kapatılmış bir kısayol yalnız saklanır, kaydedilmez.
     if !settings.shortcut_enabled(key) {
@@ -427,9 +479,8 @@ pub fn update(app: &tauri::AppHandle, key: ShortcutKey, accel: &str) {
         return;
     }
 
-    if claim(app, accel, key) {
+    if bind(app, accel, key) {
         settings.set_shortcut(key, accel);
-        live().as_mut().unwrap().insert(accel.to_string(), key);
         crate::tray::rebuild(app);
     } else {
         let message = if accelerator::is_native_only(accel) && !cfg!(target_os = "macos") {
@@ -439,10 +490,71 @@ pub fn update(app: &tauri::AppHandle, key: ShortcutKey, accel: &str) {
         };
         crate::windows::toast::show(app, &message, "error");
         // Çalışan eski bağlamayı geri al.
-        if !previous.is_empty() && claim(app, &previous, key) {
-            live().as_mut().unwrap().insert(previous, key);
+        if !previous.is_empty() {
+            bind(app, &previous, key);
         }
     }
+}
+
+/// Print Screen'i bir eyleme verir ya da (`None`) Windows'a bırakır. Eylemin kendi kısayolunun
+/// YANINDA çalışıyor, onun yerine geçmiyor. Dönen değer: tuşun artık yaptığı.
+pub fn set_print_screen(app: &tauri::AppHandle, action: Option<ShortcutKey>) -> Option<ShortcutKey> {
+    let state = app.state::<AppState>();
+    let turn = PRINT_SCREEN_TURN.lock().unwrap();
+    let done = watch_print_screen(app, action);
+    let action = action.filter(|_| done);
+    state.settings().set_print_screen(action);
+    drop(turn); // bildirim ana thread'i bekliyor, o da bu kilidi bekliyor olabilir
+    if !done {
+        let msg = crate::i18n::t(&state.store, "Kısayol kaydedilemedi - başka bir uygulama kullanıyor olabilir");
+        crate::windows::toast::show(app, &msg, "error");
+    }
+    action
+}
+
+/// Ayarlardaki bir kısayol kutusu tuş bekliyor: basılan Print Screen araç açmıyor, sayfaya
+/// söyleniyor. Sayfa tuşun basıldığını kendisi göremiyor; tuş Windows'tayken de açılan Ekran
+/// Alıntısı odağı alıp ayarlar penceresini kapatıyordu. `false`: tuş sahibine döner.
+#[cfg(target_os = "windows")]
+pub fn borrow_print_screen(app: &tauri::AppHandle, borrow: bool) {
+    let _turn = PRINT_SCREEN_TURN.lock().unwrap();
+    if !borrow {
+        watch_print_screen(app, app.state::<AppState>().settings().print_screen());
+        return;
+    }
+    let handle = app.clone();
+    crate::platform::windows::print_screen::take(move || defer_to_main(&handle, print_screen_in_box));
+}
+
+#[cfg(target_os = "windows")]
+fn print_screen_in_box(app: &tauri::AppHandle) {
+    use crate::windows::main_window::LABEL;
+    if app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        crate::windows::emit_to(app, LABEL, "print-screen-pressed", ());
+    } else {
+        // Sayfa kutudan çıkıldığını söyleyemeden kapandı (çöktü): tuş bizde takılı kalmasın.
+        borrow_print_screen(app, false);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn borrow_print_screen(_app: &tauri::AppHandle, _borrow: bool) {}
+
+#[cfg(target_os = "windows")]
+fn watch_print_screen(app: &tauri::AppHandle, action: Option<ShortcutKey>) -> bool {
+    use crate::platform::windows::print_screen;
+    let Some(key) = action else {
+        print_screen::release();
+        return true;
+    };
+    let handle = app.clone();
+    print_screen::take(move || pressed(&handle, key))
+}
+
+/// Mac klavyesinde bu tuş yok; ayarı da gösterilmiyor.
+#[cfg(not(target_os = "windows"))]
+fn watch_print_screen(_app: &tauri::AppHandle, action: Option<ShortcutKey>) -> bool {
+    action.is_none()
 }
 
 /// Kısayolu aç/kapa. Kapatmak accelerator'ı diğer uygulamalara serbest bırakır ama
@@ -457,9 +569,7 @@ pub fn set_enabled(app: &tauri::AppHandle, key: ShortcutKey, enabled: bool) {
         return;
     }
     if enabled {
-        if claim(app, &accel, key) {
-            live().as_mut().unwrap().insert(accel, key);
-        } else {
+        if !bind(app, &accel, key) {
             settings.set_shortcut_enabled(key, false);
             let shown = accelerator::to_display(&accel);
             let msg = crate::i18n::t_vars(
@@ -470,8 +580,7 @@ pub fn set_enabled(app: &tauri::AppHandle, key: ShortcutKey, enabled: bool) {
             crate::windows::toast::show(app, &msg, "error");
         }
     } else {
-        release(app, &accel);
-        live().as_mut().unwrap().remove(&accel); // askıya alma bunu diriltmesin
+        unbind(app, &accel, key);
     }
     crate::tray::rebuild(app);
 }
@@ -537,6 +646,22 @@ mod tests {
             muda::accelerator::Accelerator::from_str(&out)
                 .unwrap_or_else(|e| panic!("'{accel}' -> '{out}' muda tarafından ayrıştırılamadı: {e}"));
         }
+    }
+
+    #[test]
+    fn yeni_varsayilan_kullanicinin_tusunu_almiyor() {
+        let t = crate::testutil::TempPath::json("yeni-kisayol");
+        let state = AppState::new(crate::store::Store::load_without_writer(t.to_path_buf()));
+        let settings = state.settings();
+
+        yield_taken_defaults(&state);
+        assert_eq!(settings.shortcut(ShortcutKey::Full), ShortcutKey::Full.default(), "çakışma yok");
+
+        // Aynı tuşun başka yazılışı: eski ayarlarda değiştiriciler böyle durabiliyor.
+        settings.set_shortcut(ShortcutKey::Draw, &ShortcutKey::Full.default().replace("Alt", "option"));
+        yield_taken_defaults(&state);
+        assert_eq!(settings.shortcut(ShortcutKey::Full), "");
+        assert_eq!(settings.shortcut(ShortcutKey::Video), ShortcutKey::Video.default());
     }
 
     #[test]

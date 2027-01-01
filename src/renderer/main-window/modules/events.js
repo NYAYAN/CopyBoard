@@ -259,6 +259,8 @@ export function setupEventListeners() {
     setupShortcutInput(elements.scrollShortcutInput, (s) => window.api.setScrollShortcut(s));
     setupShortcutInput(elements.videoShortcutInput, (s) => window.api.setVideoShortcut(s));
     setupShortcutInput(elements.pasteShortcutInput, (s) => window.api.setPasteShortcut(s));
+    setupShortcutInput(elements.fullShortcutInput, (s) => window.api.setFullShortcut(s));
+    setupPrintScreen();
 
     // Per-shortcut on/off. The binding itself is kept when switched off (the main process
     // just drops the OS registration), so the input keeps showing it — greyed out.
@@ -333,6 +335,43 @@ export function setupEventListeners() {
         if (e.altKey && (isMac ? e.code === 'KeyU' : e.key.toLowerCase() === 'u')) {
             window.api.checkForUpdates();
         }
+    });
+}
+
+// Print Screen is Windows' own screenshot key, so handing it to one of our tools is asked
+// about first. Moving it between our tools, or giving it back, is not.
+function setupPrintScreen() {
+    const select = elements.printScreenSelect;
+    if (!select.isConnected) return; // not Windows
+    let current = select.value;
+
+    const assign = async (action) => {
+        const agreed = current !== 'off' || action === 'off' || await confirmAction({
+            title: t("Print Screen tuşu CopyBoard'a geçsin mi?"),
+            text: t("Bu tuşu şu an Windows kullanıyor: basınca Ekran Alıntısı aracı açılıyor. Onaylarsanız artık o değil CopyBoard çalışacak, ekran görüntüsünü onunla alacaksınız. Tuşu istediğiniz an buradan Windows'a geri verebilirsiniz."),
+            confirmLabel: t("CopyBoard'a ver"),
+            tone: 'primary'
+        });
+        if (agreed) current = await window.api.setPrintScreen(action);
+        select.value = current;
+        if (agreed) select.focus(); // the key may have been asked for from a box further up
+    };
+    select.addEventListener('change', () => assign(select.value));
+
+    // Pressing the key in a tool's shortcut box asks for the same thing. The page never sees it
+    // go down, so a box waiting for a key borrows this one from whoever has it.
+    const tools = new Map([[elements.imageShortcutInput, 'draw'], [elements.fullShortcutInput, 'full']]);
+    let turn = Promise.resolve(); // moving between two boxes gives back and borrows at once
+    const borrow = (on) => { turn = turn.then(() => window.api.borrowPrintScreen(on)); };
+    for (const box of Object.values(elements.shortcutInputsByKey)) {
+        box.addEventListener('focus', () => borrow(true));
+        box.addEventListener('blur', () => borrow(false));
+    }
+    window.api.onPrintScreen(() => {
+        const box = document.activeElement;
+        if (tools.has(box)) assign(tools.get(box));
+        // The other tools don't take it: their boxes refuse it like any key they can't use.
+        else box.dispatchEvent(new KeyboardEvent('keydown', { code: 'PrintScreen' }));
     });
 }
 

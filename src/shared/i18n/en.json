@@ -407,5 +407,15 @@
   "Güncelleme dosyası bulunamadı.": "The update file wasn't found.",
   "Görev çubuğunda göster": "Show on the taskbar",
   "Simgesine tıklayınca işlem menüsü açılır": "Clicking its icon opens the actions menu",
-  "Görev çubuğu simgesi kaldırıldı. Ayarlar → Genel bölümünden geri açabilirsiniz.": "The taskbar icon was removed. You can turn it back on in Settings → General."
+  "Görev çubuğu simgesi kaldırıldı. Ayarlar → Genel bölümünden geri açabilirsiniz.": "The taskbar icon was removed. You can turn it back on in Settings → General.",
+  "Tüm ekran": "Full screen",
+  "Tüm Ekranı Al": "Capture Full Screen",
+  "Tüm ekran kopyalandı.": "Full screen copied.",
+  "Seçim sormadan farenin olduğu ekranı kopyalar": "Copies the screen the pointer is on, without asking for an area",
+  "Print Screen tuşu": "Print Screen key",
+  "Klavyedeki PrtSc tuşuna basınca açılacak araç": "The tool the PrtSc key on your keyboard opens",
+  "Windows'a bırak": "Leave it to Windows",
+  "Print Screen tuşu CopyBoard'a geçsin mi?": "Give the Print Screen key to CopyBoard?",
+  "Bu tuşu şu an Windows kullanıyor: basınca Ekran Alıntısı aracı açılıyor. Onaylarsanız artık o değil CopyBoard çalışacak, ekran görüntüsünü onunla alacaksınız. Tuşu istediğiniz an buradan Windows'a geri verebilirsiniz.": "Windows uses this key now: it opens the Snipping Tool. If you agree, CopyBoard runs instead and takes your screenshots. You can give the key back to Windows here at any time.",
+  "CopyBoard'a ver": "Give to CopyBoard"
 }

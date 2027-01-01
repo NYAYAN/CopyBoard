@@ -51,6 +51,9 @@ const textDragHandle = document.getElementById('text-drag-handle');
 
 const state = {
     isSelecting: false, isDrawing: false, isMoving: false, isResizing: false, isDraggingText: false,
+    isNarrowing: false, // dragging a smaller area out of a whole-screen selection
+    multiMonitor: false,
+    heldElsewhere: false, // another monitor made the latest selection
     activeHandle: null, resizeStartRect: null, selectionRect: null, activeTool: null,
     startX: 0, startY: 0, dragOffX: 0, dragOffY: 0, savedImageData: null,
     history: [],
@@ -225,14 +228,19 @@ if (!window.api) {
 console.log('window.api is available:', Object.keys(window.api));
 
 // Another monitor started a selection → clear ours (back to full dim), stay interactive.
-window.api.onCaptureReset(() => resetUI());
+window.api.onCaptureReset(() => { resetUI(); state.heldElsewhere = true; });
+
+// Enter was pressed on another monitor's overlay, with the pointer over this one.
+window.api.onSelectFull?.(() => selectFullScreen());
 
 // Ensure sharp pixel rendering
 ctx.imageSmoothingEnabled = false;
 drawCtx.imageSmoothingEnabled = false;
 
 // --- Capture & Initialize Screen ---
-window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, captureHeight) => {
+window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, captureHeight, multiMonitor) => {
+    state.multiMonitor = !!multiMonitor;
+    state.heldElsewhere = false;
     const logicalW = window.innerWidth;
     const logicalH = window.innerHeight;
 
@@ -322,15 +330,49 @@ window.api.onCaptureScreen((imageData, mode, sourceId, quality, captureWidth, ca
 function resetUI() {
     Object.assign(state, {
         isSelecting: false, isDrawing: false, isMoving: false, isResizing: false,
-        isDraggingText: false, selectionRect: null, activeTool: null, history: []
+        isDraggingText: false, isNarrowing: false, selectionRect: null, activeTool: null, history: []
     });
     drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
     selectionBox.style.display = toolbar.style.display = textInputContainer.style.display = 'none';
     selectionBox.classList.add('hidden');
     // Show full-screen dim when no selection is active
     repaintOverlay(); // full dim, or nothing at all in colour-pick mode
-    document.body.classList.remove('drawing', 'selecting');
+    document.body.classList.remove('drawing', 'selecting', 'selected');
     document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+}
+
+// The whole screen: the button in the hint, or Enter while nothing is selected yet.
+function selectFullScreen() {
+    if (state.colorMode || state.isSelecting || !screenPainted) return;
+    claimMonitor();
+    resetUI();
+    showWholeScreen();
+}
+
+function showWholeScreen() {
+    const w = window.innerWidth, h = window.innerHeight;
+    state.isSelecting = state.isNarrowing = false;
+    document.body.classList.remove('selecting');
+    state.selectionRect = { x: 0, y: 0, w, h };
+    selectionBox.style.left = selectionBox.style.top = '0px';
+    selectionBox.style.width = w + 'px';
+    selectionBox.style.height = h + 'px';
+    selectionBox.style.display = 'block';
+    selectionBox.classList.remove('hidden');
+    drawOverlay(0, 0, w, h);
+    updateDimensions(w, h);
+    showToolbar({ left: 0, top: 0, right: w, bottom: h });
+    hideLoupe();
+}
+
+function coversScreen(r) {
+    return r.left <= 0 && r.top <= 0 && r.right >= window.innerWidth && r.bottom >= window.innerHeight;
+}
+
+// New selection here → the other monitors clear theirs.
+function claimMonitor() {
+    state.heldElsewhere = false;
+    window.api.claimCaptureMonitor();
 }
 
 
@@ -425,17 +467,24 @@ window.addEventListener('mousedown', (e) => {
             else state.savedImageData = drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
             return;
         }
-        if (e.target === selectionBox) {
+        const r = selectionBox.getBoundingClientRect();
+        // A selection as large as the screen has nowhere to go; dragging on it picks a
+        // smaller area instead, and keeps what was already drawn.
+        state.isNarrowing = coversScreen(r);
+        if (e.target === selectionBox && !state.isNarrowing) {
             state.isMoving = true;
-            const r = selectionBox.getBoundingClientRect();
             state.dragOffX = e.clientX - r.left; state.dragOffY = e.clientY - r.top;
             toolbar.style.display = 'none';
             return;
         }
     }
     if (!state.activeTool) {
-        window.api.claimCaptureMonitor(); // new selection → clear other monitors' selections
-        resetUI(); state.isSelecting = true;
+        claimMonitor();
+        if (state.isNarrowing) {
+            state.selectionRect = null;
+            toolbar.style.display = 'none';
+        } else resetUI();
+        state.isSelecting = true;
         document.body.classList.add('selecting');
         // overlay-canvas will update in real-time via drawOverlay() in mousemove
         state.startX = e.clientX; state.startY = e.clientY;
@@ -544,7 +593,11 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', () => {
     if (state.isResizing || state.isMoving || state.isSelecting) {
         const r = selectionBox.getBoundingClientRect();
-        if (state.isSelecting && (r.width < 10 || r.height < 10)) { resetUI(); return; }
+        if (state.isSelecting && (r.width < 10 || r.height < 10)) {
+            if (state.isNarrowing) showWholeScreen(); // a click on it changes nothing
+            else resetUI();
+            return;
+        }
         state.selectionRect = { x: r.left, y: r.top, w: r.width, h: r.height };
         showToolbar(r);
     }
@@ -563,11 +616,24 @@ window.addEventListener('mouseup', () => {
         drawCtx.restore();
     }
     state.isDraggingText = state.isResizing = state.isMoving = state.isSelecting = state.isDrawing = false;
+    state.isNarrowing = false;
     document.body.classList.remove('selecting');
 });
 
 function showToolbar(r) {
+    document.body.classList.add('selected');
     toolbar.style.display = 'flex';
+    const whole = coversScreen(r);
+    selectionBox.classList.toggle('whole', whole);
+    if (whole) {
+        // Nothing is outside the selection. Bottom centre, above where a taskbar sits: the
+        // top right corner, where it would land otherwise, holds the captured window's own
+        // buttons and tabs.
+        toolbar.style.top = (window.innerHeight - toolbar.offsetHeight - 64) + 'px';
+        toolbar.style.left = 'auto';
+        toolbar.style.right = Math.round((window.innerWidth - toolbar.offsetWidth) / 2) + 'px';
+        return;
+    }
     let t = r.bottom + 10;
     // Calculate preferred left position (aligned to right of selection, or left if that's safer?)
     // Original logic was max(left, right - width). We keep that but clamp it.
@@ -800,6 +866,21 @@ function nudgeSelection(key, shiftKey, ctrlKey) {
     showToolbar({ left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h });
 }
 
+// Enter confirms the selection: copy it (same as the ✓/copy button). With nothing selected
+// it takes the whole screen, so Enter twice copies everything.
+function confirmWithEnter() {
+    if (state.selectionRect) buttons['btn-copy']();
+    else if (state.colorMode || state.isSelecting || state.heldElsewhere) return;
+    // The key reaches the overlay with the keyboard focus. On Windows that need not be the
+    // screen the pointer is on, and only the main process can tell which one is.
+    else if (state.multiMonitor) window.api.selectFullUnderCursor();
+    else selectFullScreen();
+}
+
+const fullButton = document.getElementById('btn-full');
+fullButton.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+fullButton.addEventListener('click', selectFullScreen);
+
 document.addEventListener('keydown', (e) => {
     // While typing an annotation, leave undo/copy/close to the textarea (and its own
     // Enter/Escape handler); don't trigger canvas undo, image copy, or window close.
@@ -822,10 +903,9 @@ document.addEventListener('keydown', (e) => {
         loupeFlashUntil = Date.now() + 900;
         loupeLabel.textContent = loupeFlashText;
     }
-    // Enter confirms: copy the current selection to the clipboard (same as the ✓/copy button).
-    if (e.key === 'Enter' && state.selectionRect) {
+    if (e.key === 'Enter') {
         e.preventDefault();
-        buttons['btn-copy']();
+        if (!e.repeat) confirmWithEnter(); // a held key would select and copy in one go
     }
     if (state.selectionRect && ARROW_DELTAS[e.key]) {
         e.preventDefault(); // keep arrows from scrolling/moving focus
@@ -956,7 +1036,10 @@ function updateLoupe(cx, cy) {
     loupe.style.display = 'block';
 }
 
-window.addEventListener('mousemove', (e) => updateLoupe(e.clientX, e.clientY), { passive: true });
+window.addEventListener('mousemove', (e) => {
+    if (fullButton.contains(e.target)) hideLoupe(); // it would cover the button's label
+    else updateLoupe(e.clientX, e.clientY);
+}, { passive: true });
 window.addEventListener('mouseup', () => { if (state.selectionRect) hideLoupe(); });
 
 

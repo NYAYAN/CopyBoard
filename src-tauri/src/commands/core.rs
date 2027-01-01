@@ -33,6 +33,7 @@ pub fn get_settings(app: tauri::AppHandle, state: tauri::State<'_, AppState>) ->
         "globalShortcutColor": s.shortcut(ShortcutKey::Color),
         "globalShortcutScroll": s.shortcut(ShortcutKey::Scroll),
         "globalShortcutPaste": s.shortcut(ShortcutKey::Paste),
+        "globalShortcutFull": s.shortcut(ShortcutKey::Full),
         "shortcutsEnabled": Value::Object(enabled),
         "autoStart": s.auto_start(),
         "videoQuality": s.video_quality(),
@@ -45,6 +46,8 @@ pub fn get_settings(app: tauri::AppHandle, state: tauri::State<'_, AppState>) ->
         "widgetScale": s.widget_scale(),
         // Yalnız Windows'ta var; `null` gören ayarlar ekranı satırı hiç göstermiyor.
         "showTaskbarIcon": cfg!(target_os = "windows").then(|| s.show_taskbar_icon()),
+        "printScreenKey": cfg!(target_os = "windows")
+            .then(|| s.print_screen().map_or("off", ShortcutKey::as_str)),
     })
 }
 

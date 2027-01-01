@@ -25,6 +25,7 @@ mod id {
     pub const SHOW: &str = "show";
     pub const QUICK_PASTE: &str = "quickpaste";
     pub const CAPTURE_DRAW: &str = "capture-draw";
+    pub const CAPTURE_FULL: &str = "capture-full";
     pub const CAPTURE_OCR: &str = "capture-ocr";
     pub const CAPTURE_COLOR: &str = "capture-color";
     pub const CAPTURE_SCROLL: &str = "capture-scroll";
@@ -73,6 +74,7 @@ pub(crate) fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wr
         .item(&item(id::QUICK_PASTE, t(store, "Hızlı Yapıştır"), accel_for(handle, ShortcutKey::Paste))?)
         .separator()
         .item(&item(id::CAPTURE_DRAW, t(store, "Ekran Görüntüsü Al"), accel_for(handle, ShortcutKey::Draw))?)
+        .item(&item(id::CAPTURE_FULL, t(store, "Tüm Ekranı Al"), accel_for(handle, ShortcutKey::Full))?)
         .item(&item(id::CAPTURE_OCR, t(store, "Metin Oku (OCR)"), accel_for(handle, ShortcutKey::Ocr))?)
         .item(&item(id::CAPTURE_COLOR, t(store, "Renk Kodu Al"), accel_for(handle, ShortcutKey::Color))?)
         .item(&item(id::CAPTURE_SCROLL, t(store, "Kaydırmalı Yakalama"), accel_for(handle, ShortcutKey::Scroll))?)
@@ -94,6 +96,7 @@ pub(crate) fn handle_menu(app: &tauri::AppHandle, id: &str) {
             crate::windows::quickpaste::toggle(app)
         }
         id::CAPTURE_DRAW => capture_after_menu(app, "draw"),
+        id::CAPTURE_FULL => capture_after_menu(app, "full"),
         id::CAPTURE_OCR => capture_after_menu(app, "ocr"),
         id::CAPTURE_COLOR => capture_after_menu(app, "color"),
         id::CAPTURE_SCROLL => capture_after_menu(app, "scroll"),
@@ -102,22 +105,21 @@ pub(crate) fn handle_menu(app: &tauri::AppHandle, id: &str) {
     }
 }
 
-/// Windows seçilen menü öğesini soldurarak siliyor; kare hemen alınırsa menünün hayaleti
+/// Sistem seçilen menü öğesini soldurarak siliyor; kare hemen alınırsa menünün hayaleti
 /// görüntüye giriyor.
-#[cfg(target_os = "windows")]
 const MENU_FADE: std::time::Duration = std::time::Duration::from_millis(250);
 
 fn capture_after_menu(app: &tauri::AppHandle, mode: &'static str) {
-    #[cfg(target_os = "windows")]
-    {
+    // macOS'ta seçim ekranı kurulurken menü zaten siliniyor; `full` beklemeden alıyor.
+    if cfg!(target_os = "windows") || mode == "full" {
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(MENU_FADE);
             crate::capture::start(&app, mode);
         });
+    } else {
+        crate::capture::start(app, mode);
     }
-    #[cfg(not(target_os = "windows"))]
-    crate::capture::start(app, mode);
 }
 
 pub fn init(app: &tauri::AppHandle) -> tauri::Result<()> {

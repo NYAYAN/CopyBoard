@@ -126,8 +126,8 @@ public static class Native {
     public static int StopWatching() { watching = false; watcher.Join(); return looks; }
 }
 '@
-$ctrl = 0x11; $shift = 0x10; $alt = 0x12; $esc = 0x1B
-$keyV = 0x56; $key2 = 0x32; $key4 = 0x34; $key8 = 0x38; $key9 = 0x39
+$ctrl = 0x11; $shift = 0x10; $alt = 0x12; $esc = 0x1B; $enter = 0x0D; $printScreen = 0x2C
+$keyV = 0x56; $key0 = 0x30; $key2 = 0x32; $key4 = 0x34; $key8 = 0x38; $key9 = 0x39
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 
 # ── Sonuçlar ─────────────────────────────────────────────────────────────────
@@ -391,6 +391,79 @@ function Test-Screenshot {
     Test-AfterCopy 'ekran görüntüsü' $gallery
 }
 
+# `$take` ekranın tamamını alıyor: pano ekran boyunda bir resim almalı.
+function Test-WholeScreen($what, [scriptblock]$take) {
+    Open-Front $what # galeri bir öncekinin aynısı olan resmi atlıyor: her seferinde başka yazı
+    Set-Clipboard 'bos'
+    $gallery = Get-GalleryCount
+    & $take
+    $script:image = $null
+    $null = Wait-Until 8 { $script:image = Get-ClipboardImage; $null -ne $script:image }
+    $image = $script:image
+    Add-Check ($image -and $image.Width -eq $screen.Width -and $image.Height -eq $screen.Height) "${what}: ekranın tamamı panoda ($($image.Width)x$($image.Height))"
+    Test-AfterCopy $what $gallery
+}
+# Seçim ekranında ilk Enter bütün ekranı seçiyor, ikincisi kopyalıyor.
+function Confirm-WholeScreen { [Native]::Press($enter); Start-Sleep 1; [Native]::Press($enter) }
+
+function Test-FullScreen {
+    Test-WholeScreen 'Alt+0' { [Native]::Press($alt, $key0) }
+    Test-WholeScreen 'Alt+9, Enter, Enter' { if (Open-Overlay 'Alt+9, Enter, Enter' $key9) { Confirm-WholeScreen } }
+    Test-WholeScreen 'menüden Tüm Ekranı Al' {
+        Invoke-Click (Find-TaskbarButton)
+        $null = Wait-Until 5 { [Native]::MenuOpen() }
+        Start-Sleep 1
+        $item = [Native]::MenuItem('Tüm Ekranı Al')
+        if ($item.Count) { [Native]::Click($item[0], $item[1]) } else { [Native]::Press($esc) }
+    }
+}
+
+# Print Screen Windows'un tuşu. Kullanıcı gibi veriliyor: ayarlarda aracın kısayol kutusuna
+# tıklayıp tuşa basıyor ve soruyu onaylıyor. O anda Windows'un aracı açılsaydı odağı alır, ana
+# pencereyi de soruyla birlikte kapatırdı.
+function Test-PrintScreen {
+    Open-Front
+    Set-Clipboard 'bos'
+    $gallery = Get-GalleryCount
+    [Native]::Press($printScreen)
+    Start-Sleep 2
+    Save-Screenshot 'print-screen-windowsta'
+    Say "Print Screen Windows'tayken panoda resim: $($null -ne (Get-ClipboardImage))"
+    Add-Check (-not (Get-Overlay) -and (Get-GalleryCount) -eq $gallery) 'Print Screen verilmeden CopyBoard onu almıyor'
+    [Native]::Press($esc) # açıldıysa Windows'un aracı kapansın
+
+    [Native]::Press($alt, $keyV)
+    $null = Wait-Until 4 { Get-MainWindow }
+    Start-Sleep 1
+    foreach ($id in 'settings-btn', 'shortcuts-toggle', 'image-shortcut-input') {
+        $e = Wait-Element 5 -Id $id
+        if ($e) { Invoke-Click $e }
+        Start-Sleep -Milliseconds 600
+    }
+    [Native]::Press($printScreen)
+    $give = Wait-Element 5 -Id confirm-ok
+    Start-Sleep -Milliseconds 400
+    Save-Screenshot 'print-screen-sorusu'
+    Add-Check ($null -ne $give) 'Print Screen kısayol kutusunda: önce soruyor, Windows araya girmiyor'
+    if (-not $give) { Show-Windows 'soru yok'; [Native]::Press($esc); [Native]::Press($esc); return }
+    Invoke-Click $give
+    Start-Sleep 1
+    Save-Screenshot 'print-screen-verildi'
+    [Native]::Press($esc); Start-Sleep -Milliseconds 500; [Native]::Press($esc)
+    $null = Wait-Until 3 { -not (Get-MainWindow) }
+
+    # Enter'lar ancak seçim ekranı klavyeyi aldıysa işliyor.
+    Test-WholeScreen 'Print Screen, Enter, Enter' {
+        [Native]::Press($printScreen)
+        $open = Wait-Until 8 { Get-Overlay }
+        Add-Check $open 'Print Screen seçim ekranını açtı'
+        Start-Sleep 1
+        # Windows Server bu tuşla ekranı kendisi panoya koyuyor: tuş ona da gitseydi burada resim olurdu.
+        Add-Check ((Get-ClipboardText) -eq 'bos') 'Print Screen Windows''a gitmedi'
+        if ($open) { Confirm-WholeScreen }
+    }
+}
+
 # Ekrandaki yazı panoya metin olarak gelmeli: dil dosyaları pakette ve okunuyor.
 function Test-ReadText {
     Open-Front 'Metin tarama 2468'
@@ -521,7 +594,7 @@ function Test-Videos {
 Say "ekran $($screen.Width)x$($screen.Height)"
 try {
     if (Update-FromInstalled) {
-        foreach ($test in 'Test-Taskbar', 'Test-QuickPaste', 'Test-MainWindow', 'Test-Screenshot', 'Test-ReadText', 'Test-ScrollCapture', 'Test-Videos') {
+        foreach ($test in 'Test-Taskbar', 'Test-QuickPaste', 'Test-MainWindow', 'Test-Screenshot', 'Test-FullScreen', 'Test-PrintScreen', 'Test-ReadText', 'Test-ScrollCapture', 'Test-Videos') {
             # Birinin düşmesi ötekileri durdurmasın.
             try { & $test } catch { Save-Screenshot 'beklenmedik-hata'; Add-Check $false "${test}: $($_.Exception.Message)"; [Native]::Press($esc) }
         }

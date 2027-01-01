@@ -6,22 +6,9 @@
 
 use crate::state::ShortcutKey;
 
-fn key_from(name: &str) -> Option<ShortcutKey> {
-    Some(match name {
-        "list" => ShortcutKey::List,
-        "draw" => ShortcutKey::Draw,
-        "video" => ShortcutKey::Video,
-        "ocr" => ShortcutKey::Ocr,
-        "color" => ShortcutKey::Color,
-        "scroll" => ShortcutKey::Scroll,
-        "paste" => ShortcutKey::Paste,
-        _ => return None,
-    })
-}
-
 #[tauri::command]
 pub async fn set_shortcut(app: tauri::AppHandle, key: String, accelerator: String) {
-    let Some(k) = key_from(&key) else {
+    let Some(k) = ShortcutKey::from_name(&key) else {
         log::warn!("bilinmeyen kısayol anahtarı: {key}");
         return;
     };
@@ -30,9 +17,22 @@ pub async fn set_shortcut(app: tauri::AppHandle, key: String, accelerator: Strin
 
 #[tauri::command]
 pub async fn set_shortcut_enabled(app: tauri::AppHandle, key: String, enabled: bool) {
-    let Some(k) = key_from(&key) else {
+    let Some(k) = ShortcutKey::from_name(&key) else {
         log::warn!("bilinmeyen kısayol anahtarı: {key}");
         return;
     };
     crate::shortcuts::set_enabled(&app, k, enabled);
+}
+
+/// `action`: `off` | `draw` | `full`. Dönen değer aynı biçimde: tuşun artık yaptığı.
+#[tauri::command]
+pub async fn set_print_screen(app: tauri::AppHandle, action: String) -> &'static str {
+    let tool = ShortcutKey::from_name(&action)
+        .filter(|k| matches!(k, ShortcutKey::Draw | ShortcutKey::Full));
+    crate::shortcuts::set_print_screen(&app, tool).map_or("off", ShortcutKey::as_str)
+}
+
+#[tauri::command]
+pub async fn borrow_print_screen(app: tauri::AppHandle, borrow: bool) {
+    crate::shortcuts::borrow_print_screen(&app, borrow);
 }

@@ -13,13 +13,15 @@ export function hideModal(modal) {
 // It exists because some of these actions cannot be taken back: clearing history, and —
 // the reason it grew past a single hard-coded dialog — removing a favourite. A favourite
 // carries a note and a hand-chosen position in the list, and neither survives re-starring
-// the same text later. A keystroke should not be able to spend that silently.
+// the same text later. A keystroke should not be able to spend that silently. Questions that
+// destroy nothing pass tone 'primary', so the button isn't red.
 let resolver = null;
 
-export function confirmAction({ title, text, confirmLabel }) {
+export function confirmAction({ title, text, confirmLabel, tone = 'danger-solid' }) {
     elements.confirmTitle.textContent = title;
     elements.confirmText.textContent = text;
     elements.confirmOk.textContent = confirmLabel;
+    elements.confirmOk.className = `btn ${tone}`;
     showModal(elements.confirmModal);
     // Focus the confirm button so Enter accepts and Escape cancels without a mouse. It is
     // the destructive one, but the dialog only exists because the user already asked for

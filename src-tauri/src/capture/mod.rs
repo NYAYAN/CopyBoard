@@ -147,7 +147,9 @@ pub struct CaptureMeta {
 
 pub const MAX_RETRIES: u32 = 2;
 
-/// Yakalamayı başlatır. `mode`: `draw` | `ocr` | `color` | `video` | `scroll`.
+/// Yakalamayı başlatır. `mode`: `draw` | `ocr` | `color` | `video` | `scroll` | `full`.
+///
+/// `full` seçim ekranını hiç açmıyor: farenin olduğu ekran doğruca panoya gidiyor.
 pub fn start(app: &tauri::AppHandle, mode: &str) {
     // Windows'ta overlay oturumlar arasında yaşıyor; oturumun başı ve sonu
     // ([`close_all`]) AYNI thread'de sıraya girmeli. Widget düğmesi buraya async bir
@@ -198,9 +200,12 @@ fn begin(app: &tauri::AppHandle, mode: &str) {
         let state = app.state::<AppState>();
         let mut rt = state.runtime.lock().unwrap();
         if rt.is_capturing {
-            #[cfg(target_os = "windows")]
             let open_mode = rt.last_mode.clone();
             drop(rt);
+            // Ekranda bekleyen bir şey yok; süren çekim birazdan kendi bildirimini gösterecek.
+            if open_mode == "full" {
+                return;
+            }
             #[cfg(target_os = "windows")]
             focus_open_overlay(app, &open_mode);
             crate::windows::toast::show(app, "İşlem devam ediyor...", "warning");
@@ -235,6 +240,11 @@ fn begin(app: &tauri::AppHandle, mode: &str) {
         log::info!("çok monitör yakalama: {}", desc.join(" | "));
     }
 
+    if mode == "full" {
+        grab_full_screen(app, monitors);
+        return;
+    }
+
     let grab = Grab {
         app: app.clone(),
         session,
@@ -260,6 +270,58 @@ fn begin(app: &tauri::AppHandle, mode: &str) {
     }
 }
 
+/// Farenin olduğu ekranı seçim sormadan alır: panoya ve Ekran Görüntüleri'ne.
+fn grab_full_screen(app: &tauri::AppHandle, monitors: Vec<geom::MonitorInfo>) {
+    let index = geom::Pointer::read(app)
+        .and_then(|p| monitors.iter().position(|m| p.is_on(m)))
+        .unwrap_or(0);
+    let hidden = hide_own_windows(app);
+    let h = app.clone();
+    std::thread::spawn(move || {
+        if hidden {
+            wait_until_hidden();
+        }
+        let frame = screenshot::capture_monitor(&monitors[index], index);
+        if let (Some(f), Some(ms)) = (&frame, elapsed_since_begin_ms()) {
+            log::info!("tüm ekran: {index}. ekran, {}x{}, +{ms} ms", f.width, f.height);
+        }
+        // Oturum resim sıkıştırılmadan bitiyor: widget geri gelsin, yeni yakalama beklemesin.
+        let inner = h.clone();
+        let _ = h.run_on_main_thread(move || finish(&inner));
+        match frame.and_then(screenshot::Frame::into_png) {
+            Some(png) => {
+                crate::commands::capture::copy_and_file(&h, &png, "Tüm ekran kopyalandı.", "tüm ekran");
+            }
+            None => crate::windows::toast::show(
+                &h,
+                "Ekran görüntüsü alınamadı. Lütfen tekrar deneyin.",
+                "error",
+            ),
+        }
+    });
+}
+
+/// Widget ve bildirim yakalanan görüntüye girmemeli. `true`: biri ekrandaydı, silinmesi
+/// beklenmeli.
+fn hide_own_windows(app: &tauri::AppHandle) -> bool {
+    use crate::windows::{toast, widget};
+    let visible = [widget::LABEL, toast::LABEL].into_iter().any(|label| {
+        app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
+    });
+    crate::windows::hide_if_open(app, widget::LABEL);
+    toast::finished(app);
+    visible
+}
+
+/// Az önce gizlenen pencerenin ekrandan silinmesini bekler.
+fn wait_until_hidden() {
+    #[cfg(target_os = "windows")]
+    crate::platform::windows::wait_for_composition();
+    // Seçim ekranı açılırken bu süre pencerelerin kurulmasıyla zaten geçiyor.
+    #[cfg(not(target_os = "windows"))]
+    std::thread::sleep(std::time::Duration::from_millis(120));
+}
+
 /// Overlay'leri hazırlar ve yakalamayı başlatır.
 ///
 /// Windows'ta yakalama ÖNCE başlıyor: overlay hazır beklediği için pencere tarafının işi
@@ -269,14 +331,7 @@ fn begin(app: &tauri::AppHandle, mode: &str) {
 fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
     use crate::windows::capture_pool as pool;
     pool::note_foreground();
-
-    // Widget ve bildirim yakalanan görüntüye girmemeli.
-    use crate::windows::{toast, widget};
-    grab.settle = [widget::LABEL, toast::LABEL].into_iter().any(|label| {
-        app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
-    });
-    crate::windows::hide_if_open(app, widget::LABEL);
-    toast::finished(app);
+    grab.settle = hide_own_windows(app);
 
     let (mode, session, monitors) = (grab.mode.clone(), grab.session, grab.monitors.clone());
     grab.labels = (0..monitors.len()).map(crate::windows::capture::label_for).collect();
@@ -299,9 +354,7 @@ fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
 
 #[cfg(not(target_os = "windows"))]
 fn open_overlays(app: &tauri::AppHandle, mut grab: Grab) {
-    // Widget ve bildirim yakalanan görüntüye girmemeli.
-    crate::windows::hide_if_open(app, "widget");
-    crate::windows::toast::finished(app);
+    hide_own_windows(app);
 
     // Overlay'leri ÖNCE aç — yükleme yakalamalarla paralel yürüsün.
     let monitors = grab.monitors.clone();
@@ -366,7 +419,7 @@ impl Grab {
     fn run(self) {
         #[cfg(target_os = "windows")]
         if self.settle {
-            crate::platform::windows::wait_for_composition();
+            wait_until_hidden();
         }
         let Grab { app: handle, session, mode, quality, monitors, labels, .. } = self;
         let multi = monitors.len() > 1;
@@ -689,20 +742,23 @@ fn focus_open_overlay(app: &tauri::AppHandle, mode: &str) {
     if matches!(mode, "video" | "scroll") {
         return;
     }
-    let state = app.state::<CaptureState>();
-    let cursor = geom::cursor_position(app);
+    let under_cursor = overlay_under_cursor(app);
     let label = {
+        let state = app.state::<CaptureState>();
         let shown = state.shown.lock().unwrap();
-        let overlays = state.overlays.lock().unwrap();
-        cursor
-            .and_then(|(x, y)| {
-                overlays.iter().find(|(l, m)| shown.contains(*l) && m.contains(x, y)).map(|(l, _)| l.clone())
-            })
-            .or_else(|| shown.iter().next().cloned())
+        under_cursor.filter(|l| shown.contains(l)).or_else(|| shown.iter().next().cloned())
     };
     if let Some(w) = label.and_then(|l| app.get_webview_window(&l)) {
         let _ = w.set_focus();
     }
+}
+
+/// Farenin olduğu ekranı kaplayan overlay.
+fn overlay_under_cursor(app: &tauri::AppHandle) -> Option<String> {
+    let pointer = geom::Pointer::read(app)?; // kilitten ÖNCE, bkz. `follow_cursor_focus`
+    let state = app.state::<CaptureState>();
+    let overlays = state.overlays.lock().unwrap();
+    overlays.iter().find(|(_, m)| pointer.is_on(m)).map(|(label, _)| label.clone())
 }
 
 #[cfg(target_os = "macos")]
@@ -1103,6 +1159,20 @@ pub async fn capture_claim_monitor(app: tauri::AppHandle, window: tauri::Webview
             let _ = w.emit_to(&label, "capture-reset", ());
         }
     }
+}
+
+/// Birden çok ekran varken seçim yapılmadan Enter'a basıldı: farenin olduğu ekranın tamamı
+/// seçilecek. Tuş, klavye odağı hangi overlay'deyse ona geliyor; Windows'ta o başka bir ekran
+/// olabiliyor. Odak da oraya gidiyor ki kopyalayan ikinci Enter doğru sayfaya ulaşsın.
+#[tauri::command]
+pub async fn capture_select_full(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+    let label = overlay_under_cursor(&app).unwrap_or_else(|| window.label().to_string());
+    if label != window.label() {
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.set_focus();
+        }
+    }
+    crate::windows::emit_to(&app, &label, "capture-select-full", ());
 }
 
 #[tauri::command]

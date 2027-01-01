@@ -321,6 +321,10 @@
         setScrollShortcut: (s) => send('set_shortcut', { key: 'scroll', accelerator: s }),
         setPasteShortcut: (s) => send('set_shortcut', { key: 'paste', accelerator: s }),
         setShortcutEnabled: (key, enabled) => send('set_shortcut_enabled', { key, enabled: !!enabled }),
+        setFullShortcut: (s) => send('set_shortcut', { key: 'full', accelerator: s }),
+        setPrintScreen: (action) => ask('set_print_screen', { action }, 'off'),
+        borrowPrintScreen: (borrow) => ask('borrow_print_screen', { borrow }),
+        onPrintScreen: (cb) => on('print-screen-pressed', cb),
 
         // ── Ekran yakalama ──────────────────────────────────────────────────
         // Electron kareyi `webContents.send` ile İTİYORDU. Tauri'nin emit'i JSON
@@ -378,6 +382,7 @@
         },
         onCaptureReset: (cb) => on('capture-reset', cb),
         notifyReady: () => {
+        onSelectFull: (cb) => on('capture-select-full', cb),
             root.style.visibility = '';
             // `snip_ready` pencereyi kullanıcıya gösterir; prova bunu istemiyor.
             if (rehearsing) {
@@ -390,6 +395,7 @@
         retryCapture: () => send('capture_retry'),
         claimCaptureMonitor: () => send('capture_claim_monitor'),
         closeSnipper: () => send('snip_close'),
+        selectFullUnderCursor: () => send('capture_select_full'),
 
         sendOCR: (dataUrl) => send('ocr_process', { dataUrl }),
         sendCopyImage: (dataUrl) => send('snip_copy_image', { dataUrl }),

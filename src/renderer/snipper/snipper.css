@@ -88,6 +88,11 @@ body.drawing #selection-box {
     background: transparent;
 }
 
+/* As large as the screen: it can't be moved, a drag narrows it down. */
+.selection-box.whole {
+    cursor: url('../shared/cursor.svg') 15 15, crosshair;
+}
+
 .dimensions-label {
     position: absolute;
     top: -25px;
@@ -192,6 +197,49 @@ body.selecting * {
     font-size: var(--fs-md);
     font-weight: var(--fw-medium);
     pointer-events: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-5);
+    white-space: nowrap;
+}
+
+/* The hint is only true until something is selected. With the whole screen selected it
+   would otherwise sit on top of the picture being annotated. */
+body.selecting .instruction,
+body.selected .instruction {
+    display: none;
+}
+
+/* The one part of the hint that takes the mouse: a drag may still start under the text. */
+.instruction-btn {
+    gap: var(--sp-3);
+    width: auto;
+    height: auto;
+    /* The pill's own padding frames the text; the button sits closer to its edge. */
+    margin: calc(var(--sp-2) * -1) calc(var(--sp-4) * -1) calc(var(--sp-2) * -1) 0;
+    padding: var(--sp-2) var(--sp-4);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-full);
+    color: inherit;
+    font: inherit;
+    pointer-events: auto;
+}
+
+.instruction-btn:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+}
+
+.instruction-btn kbd {
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    opacity: 0.7;
+}
+
+/* An eyedropper has no area to take. */
+body.color-mode .instruction-btn {
+    display: none;
 }
 
 /* Toolbar. Surface, border, text and edge all come from the shared --overlay-* group, so

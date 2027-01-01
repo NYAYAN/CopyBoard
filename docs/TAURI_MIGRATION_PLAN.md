@@ -897,7 +897,7 @@ boyut/tarih/boyut, araç çubuğu, şerit). Widget mor düğmesiyle şeffaf rend
 - [ ] Electron ↔ Tauri **karşılaştırma matrisi** (§10) tamamen yeşil
 - [ ] v2.12.x için son bir Electron sürümü: kullanıcıyı v3'e yönlendiren bir bildirim (§8.3)
 - [ ] `src-electron-legacy/`, `native/`, `eng.traineddata`, `tur.traineddata`, `electron*` bağımlılıkları **silinir**
-- [ ] README, CHANGELOG, ekran görüntüsü üretme script'i (`scripts/capture-screens.js` → Tauri karşılığı)
+- [x] README, CHANGELOG, ekran görüntüsü üretme script'i (`scripts/capture-screens.mjs`, sayfaları tasarım önizlemesinden çekiyor)
 - [ ] v3.0.0 yayını
 
 ---

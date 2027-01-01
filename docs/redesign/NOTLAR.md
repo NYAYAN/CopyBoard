@@ -1,7 +1,7 @@
 # Tasarım çalışması: kararlar ve notlar
 
 CopyBoard'un **Rust (Tauri) sürümü** için. Taban `ab601f1` (3.3.1), dal `claude/redesign-8f793c`.
-Tasarım gerçek sayfaların içinde; ayrı taslak yok. Yalnız bu dalda; `tauri-migration` dalına alınmadı.
+Tasarım gerçek sayfaların içinde; ayrı taslak yok. `tauri-migration` dalında (`1fbcf95`), 3.4.0 ile çıkıyor.
 
 ## Bakmak için
 
@@ -49,7 +49,7 @@ araçların sola yapışık durmasını. Hepsi uygulamanın kendi sayfalarında,
 
 **Yalnız görüntüleyicide:** çizileni seçip taşıma, boyutlandırma, silme · fosforlu kalem · numara (1, 2, 3) · kırpma · döndürme · renk kodu alma · resimdeki yazıyı kopyalama · araç tuşları (1–9).
 
-**Rust tarafı:** Kaydet ile Üstte tut için iki komut yazıldı (`viewer_save_image`, `viewer_set_on_top`). Başka bir oturumda derleme denetiminden geçtiler, **çalıştırılmadılar**; o zamana kadar bu iki düğme yalnız önizlemede çalışıyor. Pencerenin genişliği (`windows/viewer.rs`, `CHROME_W`) sonradan değişti, **derlenmedi**. Kalan her şey sayfa kodu.
+**Rust tarafı:** Kaydet ile Üstte tut için iki komut yazıldı (`viewer_save_image`, `viewer_set_on_top`), pencerenin genişliği değişti (`windows/viewer.rs`, `CHROME_W`). Üçü de gerçek uygulamada denendi (docs/CHECKLIST.md A52). Kalan her şey sayfa kodu.
 
 **Önerip yazmadıklarım:** çerçeve ve arka plan, boyutlandırma, kırpma oranı, resmi başka programa sürükleyip bırakma.
 
@@ -121,17 +121,13 @@ node docs/redesign/measure.mjs only=viewer,main,quickpaste,widget,toast,update,n
 node docs/redesign/measure.mjs contrast
 ```
 
-## Birleştirirken
+## Bu klasör
 
-- **Yüzen araç** sayfası, A36–A41 işinin (boy, geri alma, menü) üstüne kuruldu; o işin Rust ve `api-tauri.js` değişiklikleri bu dalda **yok**, ana kopyada. Onlarla birlikte girmeli: tek başına yalnız %100 boyda yerine oturur, silineni geri alma çalışmaz.
-- **"Tüm ekran" düğmesi** bu dalda yok; önizlemedeki, yerini göstermek için sahte. Görünüşü `capture.css` içinde hazır.
-- Ana kopyadaki işle birleşmiş hâlini ayrı bir klasörde denedim: testler ve fare denemeleri orada da geçiyor, "Tüm ekran" seçilince kalınlık listesi yukarı açılıyor. `snipper.css` ile yüzen aracın dosyalarında buradakiler alınmalı; kalanlar kendiliğinden birleşiyor.
-- İşin bitince `docs/redesign/` klasörü ile `.claude/launch.json` silinebilir; uygulama onlardan hiçbir şey kullanmıyor.
+README'nin resimleri de buradan çekiliyor (`npm run screenshots`, `scripts/capture-screens.mjs`): klasör silinirse o betik de çalışmaz. Uygulamanın kendisi buradan hiçbir şey kullanmıyor.
 
 ## Denenmedi
 
-- Gerçek uygulamada çalıştırılmadı; her şey tarayıcıda, sahte verilerle görüldü. Görüntüleyicinin yeni pencere genişliği derlenmedi.
-- Mac'te (Safari motorunda) bakılmadı.
+- Mac'te (Safari motorunda) bakılmadı. Windows'ta gerçek uygulamadaki denemesi: docs/CHECKLIST.md A52.
 
 ## Gördüm, dokunmadım
 

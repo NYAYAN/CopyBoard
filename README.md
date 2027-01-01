@@ -371,9 +371,9 @@ docs/                  # Göç planı, spike ölçümleri, ekran görüntüleri
    npm run screenshots
    ```
    *Arayüz değiştiğinde `docs/screenshots/` klasörünü baştan yazar. Uygulamanın gerçek
-   pencerelerini örnek veriyle açıp yakalar — sizin panonuza, ekran görüntülerinize veya
-   ayarlarınıza dokunmaz. Kareler ekranın piksel yoğunluğuyla üretildiği için en iyi
-   sonucu Retina/HiDPI bir ekranda verir; satırlardaki saatler her koşuda tazelenir.*
+   sayfalarını örnek veriyle, görünmeyen bir Microsoft Edge'de açıp yakalar — sizin
+   panonuza, ekran görüntülerinize veya ayarlarınıza dokunmaz. Satırlardaki saatler her
+   koşuda tazelenir.*
 
 ---
 

@@ -104,14 +104,16 @@
         types.forEach((type) => window.addEventListener(type, stop, true));
     }
 
-    // A button and the panel it opens: the inks, the line widths, "…". Returns the function
+    // A button and the panel it opens: the inks, the line widths, "…". `turns` hears that it is
+    // about to open or close, for a panel that is filled when it is wanted. Returns the function
     // that closes it, for the page to call once something has been chosen. The look is in
     // tools.css.
-    function dropdown(button, panel) {
+    function dropdown(button, panel, turns = () => {}) {
         const isOpen = () => panel.classList.contains('open');
 
         function set(open, byKey) {
             if (open === isOpen()) return;
+            turns(open);
             // No room under the button: upwards.
             if (open) {
                 panel.classList.toggle('up',
@@ -121,7 +123,8 @@
             panel.classList.toggle('open', open);
             button.classList.toggle('open', open);
             button.setAttribute('aria-expanded', String(open));
-            if (open && byKey) (panel.querySelector('.active') || panel.querySelector('button')).focus();
+            // Nothing to press in it is no reason to fail: the list of what is drawn can be empty.
+            if (open && byKey) (panel.querySelector('.active') || panel.querySelector('button'))?.focus();
             else if (!open && inside) button.focus();
         }
 
@@ -147,7 +150,7 @@
             else if (step) {
                 const items = [...panel.querySelectorAll('button:not(:disabled), [tabindex]')].filter((el) => el.offsetParent);
                 const at = items.indexOf(document.activeElement);
-                items[at < 0 ? 0 : (at + step + items.length) % items.length].focus();
+                items[at < 0 ? 0 : (at + step + items.length) % items.length]?.focus();
             } else return;
             e.preventDefault();
             e.stopPropagation();

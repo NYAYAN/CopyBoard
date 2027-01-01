@@ -471,6 +471,21 @@
             await click('#tool-group [data-tool="select"]');
             await drag(...viewer.spot(0.24, 0.58), ...viewer.spot(0.28, 0.6));
         },
+        // Dördüncü satırın üstündeyken: resimde o çizimin çerçevesi çıkıyor.
+        async marks() {
+            await viewer.draw();
+            if (!$('#marks-btn')) return;
+            await click('#marks-btn');
+            await wait(250);
+            const row = $('#marks-panel .mark-row:nth-child(4)').getBoundingClientRect();
+            fire($('#marks-panel .mark-row:nth-child(4)'), 'pointerenter', row.left + 130, row.top + row.height / 2);
+        },
+        async nomarks() {
+            await viewer.view();
+            if ($('#marks-btn')) await click('#marks-btn');
+            await wait(250);
+        },
+        async lowmarks() { await viewer.marks(); },
         async crop() {
             await viewer.view();
             if ($('#crop-btn')) await click('#crop-btn');

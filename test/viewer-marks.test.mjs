@@ -3,8 +3,8 @@
 // Run with:  npm test
 //
 // What matters: undo and redo lead back to exactly what was there, a mark stays on the spot
-// of the picture it was drawn on when the picture is cut or turned, and a click finds the
-// mark the eye would pick. See src/renderer/viewer/marks.js.
+// of the picture it was drawn on when the picture is cut or turned, a click finds the mark the
+// eye would pick, and a handle pulls only what it is on. See src/renderer/viewer/marks.js.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -173,6 +173,91 @@ test('the digit is readable on every ink on the bar', () => {
     const light = ['#ff9f0a', '#ffd60a', '#32d74b', '#ffffff'], dark = ['#ff3b30', '#0a84ff', '#000000', '#8b5cf6'];
     for (const hex of light) assert.equal(M.inkOn(hex), '#000000', hex);
     for (const hex of dark) assert.equal(M.inkOn(hex), '#ffffff', hex);
+});
+
+// ── Another size ────────────────────────────────────────────────────────────
+
+const WAYS = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((y) => [x, y])).filter(([x, y]) => x || y);
+const near = (a, b, slack = 1e-9) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= slack), `${a} instead of ${b}`);
+
+test('a handle takes its own sides along, and what is opposite to it stays', () => {
+    for (const m of ALL.filter((one) => M.handles(one) === 'box')) {
+        const [x, y, w, h] = M.bounds(m);
+        for (const way of WAYS) {
+            const by = [w / 4, h / 4], grown = by.map((v, i) => v * Math.abs(way[i]));
+            const got = M.bounds(M.stretch(m, way, by.map((v, i) => v * way[i])));
+            near(got, [x - (way[0] < 0 ? grown[0] : 0), y - (way[1] < 0 ? grown[1] : 0), w + grown[0], h + grown[1]]);
+        }
+    }
+});
+
+test('resizing leaves the width of the line alone', () => {
+    for (const m of ALL.filter((one) => M.handles(one) === 'box')) assert.equal(M.stretch(m, [1, 1], [50, 50]).size, m.size);
+});
+
+test('pulled past the opposite side a mark is mirrored', () => {
+    const arrowish = pen([0, 0], [10, 40], [100, 50]);
+    same(M.stretch(arrowish, [1, 0], [-200, 0]).points, [[0, 0], [-10, 40], [-100, 50]]);
+});
+
+test('a mark is never pressed so flat that it cannot be pulled apart again', () => {
+    for (const way of WAYS.filter(([x]) => x)) {
+        const flat = M.stretch(drag('rect', [20, 30], [120, 90]), way, [-100 * way[0], 0], { least: 8 });
+        assert.equal(Math.abs(flat.to[0] - flat.from[0]), 8);
+    }
+    // One that was smaller to begin with is not blown up by touching it.
+    const small = M.stretch(drag('rect', [20, 30], [23, 90]), [1, 1], [0, 0], { least: 8 });
+    same([small.from, small.to], [[20, 30], [23, 90]]);
+});
+
+test('with Shift the corners keep the shape', () => {
+    const m = drag('rect', [0, 0], [200, 50]);
+    for (const way of WAYS.filter(([x, y]) => x && y)) {
+        const got = M.stretch(m, way, [40 * way[0], -5], { keep: true });
+        const w = Math.abs(got.to[0] - got.from[0]), h = Math.abs(got.to[1] - got.from[1]);
+        assert.ok(Math.abs(w / h - 4) < 1e-9 && w > 200, `${w} × ${h}`);
+    }
+    // A side has only one way to go.
+    same(M.stretch(m, [1, 0], [40, 7], { keep: true }).to, [240, 50]);
+});
+
+test('every mark shows the handles that do something', () => {
+    const shown = Object.fromEntries(ALL.map((m) => [m.tool, M.handles(m)]));
+    assert.deepEqual(shown, {
+        pen: 'box', highlight: 'across', rect: 'box', circle: 'box', arrow: 'ends', blur: 'box', text: 'corners', number: 'corners',
+    });
+    assert.equal(M.handles(pen([5, 5], [5, 90])), 'down');
+    assert.equal(M.handles(pen([5, 5])), 'none');
+    assert.equal(M.handles(pen([5, 5], [5, 5])), 'none');
+});
+
+test('a corner dragged along the diagonal changes the size by as much', () => {
+    for (const way of WAYS.filter(([x, y]) => x && y)) {
+        assert.ok(Math.abs(M.growth([30, 40], way, [30 * way[0], 40 * way[1]]) - 2) < 1e-9);
+        assert.ok(Math.abs(M.growth([30, 40], way, [-15 * way[0], -20 * way[1]]) - 0.5) < 1e-9);
+        assert.equal(M.growth([30, 40], way, [40 * way[0], -30 * way[1]]), 1, 'sideways is no growth');
+    }
+});
+
+test('what is written grows away from the corner opposite to the handle, whichever way up', () => {
+    const corner = ([x, y, w, h], [a, b]) => [a < 0 ? x : x + w, b < 0 ? y : y + h];
+    for (const way of WAYS.filter(([x, y]) => x && y)) {
+        for (let turn = 0; turn < 4; turn++) {
+            const was = { ...text(40, 130), turn }, still = way.map((v) => -v);
+            const got = M.pin({ ...was, w: was.w * 1.7, h: was.h * 1.7 }, was, way);
+            near(corner(M.bounds(got), still), corner(M.bounds(was), still));
+        }
+        const was = number(170, 30), got = M.pin({ ...was, r: 40 }, was, way), still = way.map((v) => -v);
+        near(corner(M.bounds(got), still), corner(M.bounds(was), still));
+    }
+});
+
+test('of a mark that runs off the picture only what can be seen counts', () => {
+    const m = drag('blur', [-50, 20], [60, 300]);
+    same(M.onPicture(m, 200, 100), [0, 20, 60, 80]);
+    same(M.onPicture(drag('blur', [10, 10], [20, 20]), 200, 100), [10, 10, 10, 10]);
+    const [, , w, h] = M.onPicture(drag('blur', [250, 20], [300, 60]), 200, 100);
+    assert.ok(!w || !h, 'nothing of it is left');
 });
 
 // ── The part of the file that is shown ──────────────────────────────────────

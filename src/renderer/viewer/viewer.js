@@ -30,6 +30,11 @@ const undoBtn = document.getElementById('undo-btn');
 const redoBtn = document.getElementById('redo-btn');
 const clearBtn = document.getElementById('clear-btn');
 const drawFrame = document.getElementById('draw-frame');
+const pickLayer = document.getElementById('pick');
+const pickFrame = document.getElementById('pick-frame');
+const marksBtn = document.getElementById('marks-btn');
+const marksCount = document.getElementById('marks-count');
+const marksPanel = document.getElementById('marks-panel');
 const textWrap = document.getElementById('text-wrap');
 const textInput = document.getElementById('text-input');
 const cropBar = document.getElementById('crop-bar');
@@ -65,7 +70,8 @@ let doc = Marks.start(); // the drawing on the picture on screen, and the way ba
 const docs = new Map();  // shot id -> its doc, so ←/→ doesn't throw a drawing away
 let active = null;   // the mark being drawn, or the crop region being dragged
 let selected = null; // the mark picked up with the pointer
-let moving = null;   // { from, to } while `selected` is being dragged
+let moving = null;   // while `selected` is being dragged, or one of its handles: see grasp()
+let pointed = null;  // the mark whose line in the list is under the pointer
 let crop = null;     // [x, y, w, h] in image px: copy this region instead of the whole shot
 let textAt = null;   // image-space anchor of the open text box
 
@@ -78,6 +84,7 @@ let modeAfter = null;
 let tool = 'pen'; // in hand while drawing; otherwise the one that was last
 let sizeKey = 'med';
 const inks = { mark: COLORS[0], highlight: COLORS[2] }; // a highlighter starts out yellow
+let likeLast = false; // a number was resized: the next is as large as the last, until a size is chosen
 const inkKey = () => (tool === 'highlight' ? 'highlight' : 'mark');
 
 function fmtTime(iso) {
@@ -301,6 +308,13 @@ function layoutCanvas() {
     };
     Object.assign(canvas.style, box);
     Object.assign(drawFrame.style, box); // the frame tracks the same box
+    Object.assign(pickLayer.style, { // and this one the gutter around it too
+        left: (ir.left - sr.left + stage.scrollLeft - STAGE_PAD) + 'px',
+        top: (ir.top - sr.top + stage.scrollTop - STAGE_PAD) + 'px',
+        width: (ir.width + STAGE_PAD * 2) + 'px',
+        height: (ir.height + STAGE_PAD * 2) + 'px'
+    });
+    layoutPick();
     layoutCropBar();
 }
 
@@ -391,20 +405,66 @@ function sized(mark, size) {
     return { ...mark, size, w, h: lines.length * px * 1.25 };
 }
 
-// Around the mark that was picked up. Dashed, so it is not taken for something drawn, and in
-// the two tones of every frame. Like the crop frame it keeps its size on screen.
-function drawSelection(c, mark) {
-    const px = 1 / displayScale();
-    const [x, y, w, h] = Marks.bounds(mark);
-    const gap = 5 * px;
-    c.save();
-    for (const [colour, width, dash] of [[token('--capture-halo'), 3, []], [token('--capture-line'), 1.5, [5, 3]]]) {
-        c.strokeStyle = colour;
-        c.lineWidth = width * px;
-        c.setLineDash(dash.map(d => d * px));
-        c.strokeRect(x - gap, y - gap, w + gap * 2, h + gap * 2);
+// ── The mark in hand ─────────────────────────────────────────────────────────
+
+// In px on screen: between a mark and the frame around it; a side of that frame with room for
+// three handles; one with room to press between two of them; and the least that keeps two apart.
+const PICK_GAP = 5, ROOMY = 76, CRAMPED = 34, FLAT = 24;
+
+// The frame around the mark that was picked up, with its handles, or around the one the list
+// points at. It goes around what can be seen of it: a handle outside the picture would be out
+// of reach.
+function layoutPick() {
+    const mark = pointed || (moving ? moved() : selected);
+    pickLayer.hidden = !mark;
+    canvas.style.cursor = (moving && moving.cursor) || '';
+    if (!mark) return;
+    const s = displayScale();
+    const [x, y, w, h] = Marks.onPicture(mark, base.width, base.height).map(v => v * s);
+    const left = STAGE_PAD + x - PICK_GAP, top = STAGE_PAD + y - PICK_GAP;
+    const wide = w + PICK_GAP * 2, high = h + PICK_GAP * 2;
+    Object.assign(pickFrame.style, { left: left + 'px', top: top + 'px', width: wide + 'px', height: high + 'px' });
+    pickFrame.dataset.handles = pointed ? 'none' : Marks.handles(mark);
+    pickFrame.classList.toggle('narrow', wide < ROOMY);
+    pickFrame.classList.toggle('short', high < ROOMY);
+    pickFrame.classList.toggle('tiny', Math.max(wide, high) < CRAMPED || Math.min(wide, high) < FLAT);
+    if (mark.tool !== 'arrow') return;
+    for (const end of pickFrame.querySelectorAll('.end')) {
+        const at = shownAt(mark[end.dataset.end]);
+        end.style.left = (STAGE_PAD + at[0] * s - left) + 'px';
+        end.style.top = (STAGE_PAD + at[1] * s - top) + 'px';
     }
-    c.restore();
+}
+
+// A point of a mark, or the nearest one that is still on the picture.
+const shownAt = (p) => [base.width, base.height].map((most, i) => Math.max(0, Math.min(p[i], most)));
+
+// What a press at p takes hold of: the mark that was picked up or, with `handle`, one of its
+// handles. An edge or an end that lies outside the picture comes to where its handle is shown;
+// what is written would change its size by that, so it is left as it is.
+function grasp(p, handle) {
+    if (!handle) return { press: p, from: p, to: p };
+    const { end } = handle.dataset, way = end ? null : handle.dataset.way.split(',').map(Number);
+    const [x, y, w, h] = Marks.bounds(selected);
+    const real = end ? selected[end] : [way[0] < 0 ? x : x + w, way[1] < 0 ? y : y + h];
+    const shown = Marks.handles(selected) === 'corners' ? real : shownAt(real);
+    const from = p.map((v, i) => v + real[i] - shown[i]);
+    return { press: p, from, to: p, end, way, cursor: getComputedStyle(handle).cursor };
+}
+
+// The mark as it is being dragged: to another place, or by a handle to another size.
+function moved() {
+    const { press, from, to, end, way, keep } = moving;
+    if (to === press) return selected; // not dragged yet
+    const drag = [to[0] - from[0], to[1] - from[1]];
+    if (end) return { ...selected, [end]: selected[end].map((v, i) => v + drag[i]) };
+    if (!way) return Marks.shift(selected, ...drag);
+    if (Marks.handles(selected) !== 'corners') {
+        return Marks.stretch(selected, way, drag, { keep, least: 8 / displayScale() });
+    }
+    const times = Marks.growth(Marks.bounds(selected).slice(2), way, drag);
+    const size = selected.tool === 'number' ? (selected.r * times - unit() * 4) / 3 : selected.size * times;
+    return Marks.pin(sized(selected, Math.max(unit(), size)), selected, way);
 }
 
 // ── Crop region ──────────────────────────────────────────────────────────────
@@ -491,8 +551,9 @@ function layoutCropBar() {
 // Keeps the region and lets go of the rest of the picture.
 function applyCrop() {
     if (!crop) return;
-    const [x, y] = crop;
-    change({ view: Marks.cut(view(), crop), marks: doc.now.marks.map(m => Marks.shift(m, -x, -y)) });
+    const [x, y, w, h] = crop;
+    const marks = doc.now.marks.map(m => Marks.shift(m, -x, -y));
+    change({ view: Marks.cut(view(), crop), marks: marks.filter(m => Marks.onPicture(m, w, h).every((v, i) => i < 2 || v > 0)) });
 }
 
 // Visible layer = everything committed + whatever is being dragged right now.
@@ -500,11 +561,8 @@ function paint() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(base, 0, 0);
     if (active && active.tool !== 'crop') drawShape(ctx, active);
-    if (selected) {
-        const mark = moving ? moved() : selected;
-        if (moving) drawShape(ctx, mark);
-        drawSelection(ctx, mark);
-    }
+    if (moving) drawShape(ctx, moved());
+    layoutPick();
     const region = active && active.tool === 'crop' ? rectFromDrag(active) : crop;
     if (region) drawCropOverlay(ctx, region);
 }
@@ -517,6 +575,7 @@ function repaint() {
     undoBtn.disabled = !doc.past.length;
     redoBtn.disabled = !doc.next.length;
     clearBtn.disabled = !edited();
+    syncMarks();
     paint();
 }
 
@@ -533,7 +592,7 @@ function go(next) {
     const was = doc.now.view;
     doc = next;
     docs.set(shotId, doc);
-    selected = null;
+    if (!doc.now.marks.includes(selected)) selected = null;
     syncInks();
     if (doc.now.view === was) repaint();
     else showPicture();
@@ -616,13 +675,14 @@ stage.addEventListener('pointermove', (e) => {
 stage.addEventListener('pointerdown', (e) => {
     clickZooms = true;
     if (!atRest() || loading || e.button !== 0 || onScrollbar(e)) return;
-    const p = pointAt(e), mark = markUnder(p);
+    const p = pointAt(e), handle = e.target.closest('.resize-handle');
+    const mark = handle ? selected : markUnder(p);
     clickZooms = !mark && !selected; // a press that lets go of a mark does only that
     pick(mark);
     stage.classList.toggle('over', !!mark); // a finger presses without having been over it
     if (!mark) return;
     canvas.setPointerCapture(e.pointerId);
-    moving = { from: p, to: p };
+    moving = grasp(p, handle);
     repaint();
 }, true);
 
@@ -649,7 +709,8 @@ canvas.addEventListener('pointerdown', (e) => {
         const ink = { tool, color: inks[inkKey()], size: strokeWidth() };
         if (tool === 'pen' || tool === 'highlight') active = { ...ink, points: [p] };
         else if (tool === 'number') {
-            active = sized({ ...ink, x: p[0], y: p[1], n: Marks.nextNumber(doc.now.marks), turn: 0 }, ink.size);
+            const last = likeLast && doc.now.marks.filter(m => m.tool === 'number').pop();
+            active = sized({ ...ink, x: p[0], y: p[1], n: Marks.nextNumber(doc.now.marks), turn: 0 }, (last || ink).size);
         } else active = { ...ink, from: p, to: p, block: 10 * unit() };
     }
     paint();
@@ -658,7 +719,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
     const p = pointAt(e);
     if (mode === 'color') { showColor(p, e); return; }
-    if (moving) moving.to = p;
+    if (moving) Object.assign(moving, { to: p, keep: e.shiftKey });
     else if (!active) return;
     else if (active.points) {
         // Shift draws a straight line: any way with the pen, along the writing with the
@@ -684,7 +745,6 @@ function squared([x, y], p) {
 // The one that was picked up can be taken by any part of the box it is shown in.
 const markUnder = (p) => Marks.markAt(doc.now.marks, p, 6 / displayScale())
     || (selected && Marks.inside(selected, p) ? selected : null);
-const moved = () => Marks.shift(selected, moving.to[0] - moving.from[0], moving.to[1] - moving.from[1]);
 
 // Smaller than this on both sides is a click, not a drag. It would leave something too small
 // to see, except with the pen (a dot) and the number (that is all it takes).
@@ -697,11 +757,12 @@ function isClick(s) {
 
 function endStroke() {
     if (moving) {
-        const click = Math.hypot(moving.to[0] - moving.from[0], moving.to[1] - moving.from[1]) * displayScale() < CLICK;
-        const mark = moved();
+        const { press, to, way } = moving, mark = moved();
+        const click = Math.hypot(to[0] - press[0], to[1] - press[1]) * displayScale() < CLICK;
         moving = null;
-        if (click) repaint();
-        else replaceSelected(mark);
+        if (click) { repaint(); return; }
+        if (way && mark.tool === 'number') likeLast = true; // the numbers on a picture belong together
+        replaceSelected(mark);
         return;
     }
     if (!active) return;
@@ -1356,7 +1417,7 @@ function setInk(hex) {
 function setSize(key) {
     const mark = inkTarget();
     if (mark) replaceSelected(sized(mark, strokeWidth(key)));
-    else { sizeKey = key; chosen(); }
+    else { sizeKey = key; likeLast = false; chosen(); }
     syncInks();
 }
 
@@ -1449,6 +1510,109 @@ document.getElementById('rotate-btn').addEventListener('click', () => {
     const turned = Marks.turn(view());
     const untouched = !turned.turn && turned.w === shot.w && turned.h === shot.h; // all the way round
     change({ view: untouched ? null : turned, marks: doc.now.marks.map(m => Marks.turnMark(m, height)) });
+});
+
+// ── The list of what is drawn ────────────────────────────────────────────────
+// The topmost comes first. Pointing at a line shows on the picture which one it is, pressing
+// it picks that one up.
+
+const MARK_NAMES = {
+    pen: 'Kalem', highlight: 'Fosforlu kalem', rect: 'Kare', circle: 'Yuvarlak', arrow: 'Ok', blur: 'Bulanık alan',
+};
+const THUMB = [44, 30]; // as in viewer.css
+
+function markName(mark) {
+    if (mark.tool === 'text') return mark.text.trim().split('\n')[0];
+    return mark.tool === 'number' ? t('Numara {n}', { n: mark.n }) : t(MARK_NAMES[mark.tool]);
+}
+
+// The mark on its spot of the picture: what it points at tells more than what it is.
+function markThumb(mark) {
+    const out = document.createElement('canvas'), dpr = window.devicePixelRatio || 1;
+    [out.width, out.height] = THUMB.map(v => Math.round(v * dpr));
+    const [x, y, w, h] = Marks.onPicture(mark, base.width, base.height);
+    const s = Math.min(dpr, out.width * 0.76 / w, out.height * 0.76 / h); // not larger than it is
+    const c = out.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.setTransform(s, 0, 0, s, out.width / 2 - (x + w / 2) * s, out.height / 2 - (y + h / 2) * s);
+    c.drawImage(img, 0, 0);
+    c.drawImage(base, 0, 0);
+    // Its line once more, or there would be nothing left of it this small.
+    if (Marks.handles(mark) !== 'corners' && mark.tool !== 'blur') drawShape(c, { ...mark, size: Math.max(mark.size, 1.6 * dpr / s) });
+    return out;
+}
+
+const listOpen = () => marksPanel.classList.contains('open');
+
+function point(mark) {
+    pointed = listOpen() ? mark : null; // it takes a moment to fade, pointer and all
+    layoutPick();
+}
+
+function markRow(mark) {
+    const row = document.createElement('div'), take = document.createElement('button'), name = document.createElement('span');
+    row.className = 'mark-row';
+    take.className = 'drop-item';
+    take.classList.toggle('active', mark === selected);
+    name.className = 'mark-name';
+    name.textContent = markName(mark);
+    take.append(markThumb(mark), name);
+    take.addEventListener('click', () => takeMark(mark));
+    const drop = document.createElement('button');
+    drop.className = 'mark-drop';
+    drop.title = drop.ariaLabel = t('Sil');
+    drop.innerHTML = CMP_X;
+    drop.addEventListener('click', () => dropMark(mark));
+    for (const type of ['pointerenter', 'focusin']) row.addEventListener(type, () => point(mark));
+    for (const type of ['pointerleave', 'focusout']) row.addEventListener(type, () => point(null));
+    row.append(take, drop);
+    return row;
+}
+
+function listMarks() {
+    pointed = null; // its line is about to go
+    const rows = doc.now.marks.map(markRow).reverse();
+    if (!rows.length) {
+        const none = document.createElement('p');
+        none.className = 'marks-none';
+        none.textContent = t('Bu resimde çizim yok');
+        rows.push(none);
+    }
+    marksPanel.replaceChildren(...rows);
+}
+
+function syncMarks() {
+    const n = doc.now.marks.length;
+    marksCount.textContent = n || '';
+    marksBtn.title = marksBtn.ariaLabel = n ? `${t('Çizimler')} (${n})` : t('Çizimler');
+    if (listOpen()) listMarks();
+}
+
+// Picked up, whatever was in hand before, and brought into view.
+function takeMark(mark) {
+    closeMarks();
+    setMode(null);
+    pick(mark);
+    pickFrame.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function dropMark(mark) {
+    const rows = () => [...marksPanel.querySelectorAll('.mark-row')];
+    const at = rows().findIndex(row => row.contains(document.activeElement));
+    change({ marks: doc.now.marks.filter(m => m !== mark) });
+    if (!doc.now.marks.length) closeMarks();
+    else if (at >= 0) (rows()[at] || rows()[at - 1]).querySelector('button').focus(); // on with the keyboard
+}
+
+const closeMarks = dropdown(marksBtn, marksPanel, (open) => {
+    if (open) { commitText(); listMarks(); return; } // what is being written is on the picture too
+    pointed = null;
+    layoutPick();
+});
+marksPanel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    e.stopPropagation(); // not the one that is picked up
+    e.target.closest('.mark-row').querySelector('.mark-drop').click();
 });
 
 // ── Copy, save, read ─────────────────────────────────────────────────────────

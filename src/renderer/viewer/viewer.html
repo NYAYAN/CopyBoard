@@ -158,6 +158,18 @@
                     <path d="M5 3.5 19 11l-6.2 1.9L10 19z" />
                 </svg>
             </button>
+            <!-- What has been drawn on this picture, to be picked up from a list. Not a tool, so
+                 it has no number key. The list is built in viewer.js. -->
+            <div class="drop-box">
+                <button class="bar-btn drop" id="marks-btn" title="Çizimler" aria-label="Çizimler">
+                    <svg viewBox="0 0 24 24">
+                        <path d="M5.7 8.5h12.6l1.2 10.8a1.2 1.2 0 0 1-1.2 1.3H5.7a1.2 1.2 0 0 1-1.2-1.3z" />
+                        <path d="M8.7 11.5V6.9a3.3 3.3 0 0 1 6.6 0v4.6" />
+                    </svg>
+                    <span class="marks-count" id="marks-count"></span>
+                </button>
+                <div class="drop-panel drop-list marks" id="marks-panel"></div>
+            </div>
             <button class="bar-btn tool" data-tool="pen" aria-label="Kalem">
                 <svg viewBox="0 0 24 24">
                     <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
@@ -256,6 +268,22 @@
     <div class="stage" id="viewer-stage">
         <img id="viewer-img" alt="Ekran görüntüsü">
         <canvas id="viewer-canvas"></canvas>
+        <!-- Around the mark that was picked up, or that the list points at. The handles change
+             its size: at the two ends of an arrow, otherwise around its box (viewer.js). -->
+        <div class="pick" id="pick" hidden>
+            <div class="pick-frame" id="pick-frame">
+                <span class="resize-handle n" data-way="0,-1"></span>
+                <span class="resize-handle e" data-way="1,0"></span>
+                <span class="resize-handle s" data-way="0,1"></span>
+                <span class="resize-handle w" data-way="-1,0"></span>
+                <span class="resize-handle nw" data-way="-1,-1"></span>
+                <span class="resize-handle ne" data-way="1,-1"></span>
+                <span class="resize-handle se" data-way="1,1"></span>
+                <span class="resize-handle sw" data-way="-1,1"></span>
+                <span class="resize-handle end" data-end="from"></span>
+                <span class="resize-handle end" data-end="to"></span>
+            </div>
+        </div>
         <!-- Marks the drawable area while there is a tool in hand. -->
         <div class="draw-frame" id="draw-frame" hidden></div>
         <div class="text-wrap" id="text-wrap" hidden>

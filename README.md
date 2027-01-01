@@ -74,7 +74,7 @@ CopyBoard, günlük iş akışınızı hızlandırmak ve verimliliğinizi artır
 ### 🖼️ 9. Ekran Görüntüleri Galerisi
 - **Tek Yerde:** Kaydettiğiniz görüntüler uygulamanın içindeki galeride toplanır; tek veya iki sütunlu ızgara arasında geçiş yapın.
 - **Büyük Görüntüleyici:** Görüntüyü büyütün; alttaki şeritten diğerlerine geçin.
-  - **Çizim araçları sol kenarda:** kalem, fosforlu kalem, şekiller, ok, metin, numara, bulanıklaştırma. Çizdiğinizi sonradan seçip taşıyın, rengini değiştirin ya da silin.
+  - **Çizim araçları sol kenarda:** kalem, fosforlu kalem, şekiller, ok, metin, numara, bulanıklaştırma. Çizdiğinizi sonradan seçip taşıyın, tutamaklarından boyutlandırın, rengini değiştirin ya da silin. Çanta düğmesi resimdeki bütün çizimleri listeler.
   - **Resmin kendisi:** kırpın, döndürün, üstündeki yazıyı ya da bir noktanın renk kodunu kopyalayın, dosyaya kaydedin.
   - **Üstte tut:** pencere öbür pencerelerin önünde kalır.
 - **Karşılaştırma:** `Karşılaştır`a bastıktan sonra şerit gezinmeye açık kalır: bir küçük resme tıklayınca **büyük hali sahnede açılır** (`←`/`→` ile de gezinirsiniz), beğendiğinizi **Karşılaştırmaya ekle** düğmesiyle ya da küçük resmin köşesindeki `+` ile eklersiniz — eklenenler sıra numarasıyla işaretlenir. İki ila beş resim eklenince (beşi bir ekranda okunur kalanın sonu) `Karşılaştır` yan yana koyar: hepsi **yatay** tek sırada (varsayılan), **2'li** ya da **4'lü** gösterilir, panelleri başlığından sürükleyerek sıralarsınız. Yakınlaştırma **her panel için ayrı**: bir resme tıklamak ya da üzerinde `Ctrl/Cmd`+tekerlek çevirmek yalnızca o paneli ölçekler. Araç çubuğundaki yakınlaştırma kontrolü ile `Ctrl/Cmd ±` **hepsini birlikte** aynı ölçeğe getirir.

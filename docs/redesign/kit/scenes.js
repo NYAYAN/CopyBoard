@@ -93,7 +93,9 @@
                 { id: 'view', title: 'Resim' },
                 { id: 'draw', title: 'Çizim' },
                 { id: 'widths', title: 'Kalınlık listesi' },
-                { id: 'select', title: 'Çizimi seçip taşıma' },
+                { id: 'select', title: 'Çizimi seçip taşıma ve boyutlandırma' },
+                { id: 'marks', title: 'Çizimler listesi' },
+                { id: 'nomarks', title: 'Çizimler listesi, boş', view: [480, 420] },
                 { id: 'text', title: 'Metin yazarken' },
                 { id: 'crop', title: 'Kırpma' },
                 { id: 'menu', title: '“…” menüsü' },
@@ -108,7 +110,8 @@
                 { id: 'tallnarrow', title: 'Dar ve yüksek pencere', view: [480, 720] },
                 { id: 'middle', title: 'Orta boy pencerede renkler', view: [800, 600] },
                 { id: 'low', title: 'En alçak pencere, menü açık', view: [480, 320] },
-                { id: 'lowwidths', title: 'En alçak pencerede kalınlık', view: [480, 320] }
+                { id: 'lowwidths', title: 'En alçak pencerede kalınlık', view: [480, 320] },
+                { id: 'lowmarks', title: 'En alçak pencerede çizimler listesi', view: [480, 320] }
             ]
         },
         {

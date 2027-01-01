@@ -104,6 +104,61 @@
         return null;
     }
 
+    // ── Another size ─────────────────────────────────────────────────────────
+    // `way` is where a handle stands on the box around the mark, across and down: -1 is left
+    // or top, 1 right or bottom, 0 the middle. What is opposite to it stays where it is.
+    // `drag` is how far it has been dragged, [x, y].
+
+    // The middle of its line from where to where, across and down.
+    const reach = (m) => [0, 1].map((i) => {
+        const at = (m.points || [m.from, m.to]).map((p) => p[i]);
+        return [Math.min(...at), Math.max(...at)];
+    });
+
+    // Which handles a mark has. What is written grows as a whole, so it has no sides to pull. A
+    // straight line can only become longer, and a dot has no size but the width of its line.
+    function handles(m) {
+        if (m.tool === 'arrow') return 'ends';
+        if (m.tool === 'text' || m.tool === 'number') return 'corners';
+        const [wide, high] = reach(m).map(([a, b]) => b > a);
+        return wide && high ? 'box' : wide ? 'across' : high ? 'down' : 'none';
+    }
+
+    // How many times as large a box of w × h becomes when it keeps its shape.
+    function growth([w, h], way, drag) {
+        const all = w * w + h * h;
+        return all ? 1 + (w * way[0] * drag[0] + h * way[1] * drag[1]) / all : 1;
+    }
+
+    // Pulled past the opposite side it is mirrored. The line stays as wide as it was. `keep`:
+    // the corners leave its shape alone. `least`: no flatter than this, or there would be
+    // nothing left to pull apart again.
+    function stretch(m, way, drag, { keep = false, least = 1 } = {}) {
+        const ends = reach(m), long = ends.map(([a, b]) => b - a);
+        const times = keep && way[0] && way[1] ? growth(long, way, drag) : null;
+        const [across, down] = [0, 1].map((i) => {
+            if (!way[i] || !long[i]) return (v) => v;
+            const to = times === null ? long[i] + way[i] * drag[i] : long[i] * times;
+            const full = Math.max(Math.abs(to), Math.min(least, long[i])) * (to < 0 ? -1 : 1);
+            const still = ends[i][way[i] > 0 ? 0 : 1];
+            return (v) => still + (v - still) * (full / long[i]);
+        });
+        return place(m, ([x, y]) => [across(x), down(y)]);
+    }
+
+    // m, which has another size than `was`, put where the handle's opposite corner was.
+    function pin(m, was, way) {
+        const a = bounds(was), b = bounds(m);
+        return shift(m, ...[0, 1].map((i) => a[i] - b[i] + (way[i] < 0 ? a[i + 2] - b[i + 2] : 0)));
+    }
+
+    // The part of its box that lies on a picture of w × h.
+    function onPicture(m, w, h) {
+        const [x, y, wide, high] = bounds(m), within = (v, most) => Math.max(0, Math.min(v, most));
+        const left = within(x, w), top = within(y, h);
+        return [left, top, within(x + wide, w) - left, within(y + high, h) - top];
+    }
+
     const nextNumber = (marks) => 1 + Math.max(0, ...marks.map((m) => m.n || 0));
 
     // Black or white, whichever is easier to read on `hex`.
@@ -147,6 +202,7 @@
     window.ViewerMarks = {
         start, change, undo, redo,
         lineWidth, shift, turnMark, bounds, inside, markAt, nextNumber, inkOn,
+        handles, growth, stretch, pin, onPicture,
         whole, sizeOf, matrix, cut, turn,
     };
 })();

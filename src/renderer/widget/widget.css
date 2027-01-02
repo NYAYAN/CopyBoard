@@ -1,0 +1,668 @@
+/* Floating widget. Colour, type, spacing and motion come from ../shared/tokens.css.
+   This file used to declare its own --primary/--bg-dark/--star/--del-hover set — a third
+   private palette that had drifted from the main window's.
+ *
+ * The one exception is --primary: it is a user setting (Ayarlar → Yüzen araç → Renk) and
+ * widget.js writes it onto the root element at runtime, so it stays a real token here and
+ * merely defaults to the app accent. The other two follow from it and are written with it:
+ * its channels, for washes and rings, and the icon colour that reads on it. */
+
+:root {
+    --primary: var(--accent);
+    --primary-rgb: 139, 92, 246;
+    --on-primary: #fff;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+/* ⚠ html'in boyu ŞART. body'nin `height: 100%`i html'in yüzdesi ve html'e boy verilmezse
+   `auto`ya düşüyor; body'nin bütün çocukları `absolute` olduğu için body'nin boyu ~0,
+   `.widget-container` da yalnız padding'i kadar (24 px) kalıyordu. Aşağı modda bu şans
+   eseri görünmüyor — düğme üstten başlayıp aşağı taşıyor. Ama yukarı modda (`.up-side`,
+   widget görev çubuğuna yakınken) `justify-content: flex-end` düğmeyi 24 px'lik kutunun
+   DİBİNE yaslıyor: düğme -36..12'ye düşüyor, pencerede yalnız alt 12 px'i görünüyor ve
+   isabet dairesi de çoğunlukla pencerenin dışında kalıyordu. Yukarı açılan menü de
+   tamamen pencerenin üstünde (-154..-46) kalıyordu — yukarı açma hiç çalışmamıştı.
+   Ölçüldü (2026-09-24): düzeltmeyle yukarı modda düğme 9..57, aşağı modda değişiklik yok. */
+html {
+    height: 100%;
+}
+
+body {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    /* Transparent window: only the panel and the buttons paint. */
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+/* ── Sahne ──────────────────────────────────────────────────────────────────── */
+/* #anchor yuvarlağın ORTASI. Pencerenin neresinde durduğunu ana süreç söylüyor, widget.js
+   buraya yazıyor; aşağıdakiler söylenene kadarki yeri. Sahne o noktaya asılı ve boyut ayarı
+   onun `zoom`u: düğme olduğu yerde büyüyor, pencere ise hiç oynamıyor.
+
+   Ölçüler windows/widget_place.rs'te de var; oradaki sınama ikisini karşılaştırıyor. */
+#anchor {
+    position: absolute;
+    left: calc(100% - 34px);
+    top: 36px;
+}
+
+.left-side #anchor {
+    left: 34px;
+}
+
+.up-side #anchor {
+    top: calc(100% - 36px);
+}
+
+#stage {
+    position: absolute;
+    right: -34px;
+    top: -36px;
+    width: 418px;
+    height: 420px;
+}
+
+.left-side #stage {
+    right: auto;
+    left: -34px;
+}
+
+.up-side #stage {
+    top: auto;
+    bottom: -36px;
+}
+
+/* ── History / Favorites panel ──────────────────────────────────────────────── */
+/* 350×400 is load-bearing: the main process sizes the widget window around these numbers
+   (windows/widget_place.rs). */
+.history-panel {
+    position: absolute;
+    right: 68px;
+    top: 10px;
+    width: 350px;
+    height: 400px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-xl);
+    background: var(--bg-glass);
+    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    box-shadow: var(--shadow-card-sm);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(16px) scale(0.96);
+    transform-origin: right center;
+    transition: opacity var(--dur-slow) var(--ease-standard),
+        transform var(--dur-slow) var(--ease-out);
+}
+
+.history-panel.open {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0) scale(1);
+}
+
+/* Search + tabs on one row — the same bar the main window uses, so the two lists behind
+   the same shortcut look like the same product. */
+.filterbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-4) var(--sp-5);
+}
+
+.search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.search-icon {
+    position: absolute;
+    left: 9px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-tertiary);
+    pointer-events: none;
+}
+
+.segmented {
+    flex: 0 0 auto;
+    display: flex;
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+}
+
+.tab-btn {
+    height: 24px;
+    padding: 0 var(--sp-4);
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.tab-btn:hover {
+    color: var(--text-primary);
+}
+
+.tab-btn.active {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+    color: var(--accent-text);
+    font-weight: var(--fw-semibold);
+}
+
+#widget-search {
+    width: 100%;
+    height: var(--ctl-h);
+    padding: 0 var(--sp-4) 0 29px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    outline: none;
+    transition: border-color var(--dur-fast) var(--ease-standard),
+        box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+#widget-search::placeholder {
+    color: var(--text-tertiary);
+}
+
+#widget-search:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.history-items {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--sp-3) var(--sp-4);
+}
+
+/* Fixed height = ROW in geometry.js — the virtual list positions rows purely by
+   arithmetic on that constant, so the two must not drift. */
+.history-item {
+    height: 38px;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: 0 var(--sp-4);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.history-item:hover {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.row-icon {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--text-tertiary);
+}
+
+.row-icon svg {
+    width: 14px;
+    height: 14px;
+}
+
+.history-item:hover .row-icon {
+    color: var(--accent-text);
+}
+
+.row-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px rgba(var(--fg-rgb), 0.25);
+}
+
+.history-item-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    /* Single line + ellipsis: the full content lives in the 500ms hover tooltip. */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--fs-md);
+}
+
+.history-item-text.mono {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+
+/* Trailing slot: the timestamp, or on hover the buttons. The buttons are wider, so the
+   hovered row's text is clipped ~30px earlier; its start doesn't move and the tooltip has
+   the rest. Reserving their full width on every row would cost all of them that text. */
+.row-trail {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 66px;
+}
+
+.history-item-meta {
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.history-actions {
+    display: none;
+    gap: var(--sp-1);
+}
+
+.history-item:hover .history-actions,
+.history-item:focus-within .history-actions {
+    display: flex;
+}
+
+.history-item:hover .history-item-meta,
+.history-item:focus-within .history-item-meta {
+    display: none;
+}
+
+.action-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.action-btn svg {
+    width: 15px;
+    height: 15px;
+}
+
+.action-btn:hover {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+.action-btn.star-btn.active {
+    color: var(--warning);
+}
+
+/* Set apart: a slip off Copy must not delete. */
+.action-btn.del {
+    margin-left: var(--sp-4);
+}
+
+.action-btn.del:hover {
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+/* The empty list of the main window, without the second line. */
+.history-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-5);
+    height: 100%;
+    padding: 0 var(--sp-5) var(--sp-8);
+    text-align: center;
+    font-size: var(--fs-md);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+}
+
+.history-empty::before {
+    content: '';
+    width: 28px;
+    height: 28px;
+    background: var(--text-secondary);
+    -webkit-mask: var(--clipboard) center / contain no-repeat;
+    mask: var(--clipboard) center / contain no-repeat;
+}
+
+/* Listenin üstüne biniyor: çıkıp giderken satırlar kaymasın. */
+.undo-bar {
+    position: absolute;
+    left: var(--sp-4);
+    right: var(--sp-4);
+    bottom: var(--sp-4);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 38px;
+    padding: 0 var(--sp-3) 0 var(--sp-5);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-card-sm);
+    font-size: var(--fs-sm);
+}
+
+.undo-bar[hidden] {
+    display: none;
+}
+
+.undo-btn {
+    height: 28px;
+    padding: 0 var(--sp-5);
+    border: none;
+    border-radius: var(--r-sm);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: var(--fw-semibold);
+    cursor: pointer;
+    transition: box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.undo-btn:hover {
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+/* ── Tooltips ───────────────────────────────────────────────────────────────── */
+/* Neither of these can use the native title attribute: Chromium draws that in its own OS
+   window at the normal level, while this widget is pinned to the screen-saver level — so
+   the tooltip renders BEHIND the widget and is never readable. */
+.history-tooltip,
+.btn-tooltip {
+    position: absolute;
+    z-index: 1000;
+    width: max-content;
+    overflow: hidden;
+    padding: var(--sp-4) var(--sp-5);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-card-sm);
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-normal);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.history-tooltip {
+    max-width: 300px;
+    max-height: 180px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.btn-tooltip {
+    z-index: 1200;
+    padding: var(--sp-3) var(--sp-4);
+    white-space: nowrap;
+}
+
+.history-tooltip.visible,
+.btn-tooltip.visible {
+    opacity: 1;
+}
+
+/* ── Left-side layout overrides ─────────────────────────────────────────────── */
+.left-side .history-panel {
+    right: auto;
+    left: 68px;
+    transform: translateX(-16px) scale(0.96);
+    transform-origin: left center;
+}
+
+.left-side .history-panel.open {
+    transform: translateX(0) scale(1);
+}
+
+.left-side .widget-container {
+    right: auto;
+    left: 0;
+}
+
+/* ── Upward layout overrides ────────────────────────────────────────────────── */
+/* With .up-side the window grows upward: the button is bottom-anchored and the menu and
+   panel stack above it instead of below. */
+.up-side .widget-container {
+    justify-content: flex-end;
+}
+
+.up-side .widget-menu {
+    top: auto;
+    bottom: 70px;
+}
+
+.up-side .history-panel {
+    top: auto;
+    bottom: 10px;
+}
+
+/* ── Widget button column ───────────────────────────────────────────────────── */
+.widget-container {
+    position: absolute;
+    right: 0;
+    top: 0;
+    z-index: 10;
+    width: 68px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-5);
+    padding: var(--sp-5);
+    /* Düzen geçişinden sonra içerik yumuşakça geri gelsin (aşağıya bakın). */
+    transition: opacity 120ms var(--ease-standard);
+}
+
+/* ── Düzen geçişi ───────────────────────────────────────────────────────────── */
+/* Taraf ya da yön değişince pencere şekil değiştiriyor ve webview yeni şekle birkaç kare
+   geç çiziyor; o karelerde düğme yanlış yerde görünmesin diye içerik bir an gizleniyor
+   (`relayout`). Açılışta da ilk düzen gelene kadar (`layout-pending`). İkisini de
+   widget.js kaldırıyor; kaldırılınca opaklık yukarıdaki geçişle geri geliyor. */
+.layout-pending .widget-container,
+.layout-pending .history-panel,
+.relayout .widget-container,
+.relayout .history-panel {
+    opacity: 0 !important;
+    transition: none !important;
+}
+
+.widget-btn {
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    /* PREVENT SQUASHING */
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--bg-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--shadow-card-sm);
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: transform var(--dur-med) var(--ease-out),
+        box-shadow var(--dur-med) var(--ease-standard),
+        background var(--dur-med) var(--ease-standard),
+        border-color var(--dur-med) var(--ease-standard);
+}
+
+/* Main button: tap to expand/collapse, drag to move (handled in JS). The round shape is
+   the only interactive region — corner clicks fall through to the app underneath (see
+   isOverMainButton in widget.js). */
+.main-btn {
+    z-index: 10;
+    /* Flat solid fill, honouring the JS-set --primary. No drop shadow: the transparent
+       window is only ~10px larger than the button, so a blurred shadow gets clipped and
+       shows up as shading along the window edges. */
+    background: var(--primary);
+    border-color: rgba(255, 255, 255, 0.18);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    /* Keep the button on a stable compositing layer so the hover scale() doesn't
+       promote-then-demote it and pixel-snap the icon sideways on enter/leave. */
+    will-change: transform;
+    backface-visibility: hidden;
+}
+
+.main-btn:hover {
+    transform: scale(1.06);
+    /* A crisp, tight ring: it stays inside the window bounds (4px < ~10px margin), so
+       unlike a blurred glow it never bleeds or gets clipped at the edges. */
+    box-shadow: 0 0 0 4px rgba(var(--primary-rgb), 0.3);
+}
+
+.main-btn:active {
+    transform: scale(0.96);
+}
+
+.main-icon {
+    width: 24px;
+    height: 24px;
+    color: var(--on-primary);
+    pointer-events: none;
+}
+
+/* Open: the plus turns into a cross. Only the plus — turning the whole button stood its
+   frame on one corner. */
+.main-icon path {
+    transform-origin: 12px 12px;
+    transition: transform var(--dur-slow) var(--ease-out);
+}
+
+.main-btn.active .main-icon path {
+    transform: rotate(45deg);
+}
+
+/* Ayarlar → Yüzen araç → Saydamlık: only the outline is left, lit like the capture frame so
+   it shows on a picture of its own colour. The dark hairline is for a pale colour on white. */
+.main-btn.see-through {
+    background: transparent;
+    border: 1.5px solid var(--primary);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0 0 1.5px rgba(0, 0, 0, 0.3),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+.main-btn.see-through .main-icon {
+    color: var(--primary);
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px rgba(0, 0, 0, 0.35));
+}
+
+/* ── Pop-out menu ───────────────────────────────────────────────────────────── */
+.widget-menu {
+    position: absolute;
+    top: 70px;
+    left: 0;
+    right: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-5);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-med) var(--ease-standard);
+}
+
+.widget-menu.open {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.menu-item {
+    width: 42px;
+    height: 42px;
+    color: var(--text-primary);
+}
+
+/* Staggered entrance — animation handles transform so hover transitions stay snappy */
+.widget-menu.open .menu-item {
+    animation: menuItemIn var(--dur-slow) var(--ease-out) backwards;
+}
+
+.widget-menu.open .menu-item:nth-child(2) { animation-delay: 0.025s; }
+.widget-menu.open .menu-item:nth-child(3) { animation-delay: 0.05s; }
+.widget-menu.open .menu-item:nth-child(4) { animation-delay: 0.075s; }
+.widget-menu.open .menu-item:nth-child(5) { animation-delay: 0.1s; }
+.widget-menu.open .menu-item:nth-child(6) { animation-delay: 0.125s; }
+
+@keyframes menuItemIn {
+    from {
+        opacity: 0;
+        transform: translateY(-10px) scale(0.8);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.menu-item:hover {
+    background: linear-gradient(rgba(var(--primary-rgb), 0.28), rgba(var(--primary-rgb), 0.28)), var(--bg-glass);
+    border-color: var(--primary);
+    color: var(--text-primary);
+    transform: scale(1.08);
+}
+
+.menu-item:active {
+    transform: scale(0.95);
+}
+
+.menu-item svg {
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+    /* Follow the button's own colour. A hard white here quietly undid the themed colour
+       above it, so in light mode these were white discs on a near-white button. */
+    stroke: currentColor;
+}

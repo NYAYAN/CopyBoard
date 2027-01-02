@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; connect-src ipc: http://ipc.localhost asset: http://asset.localhost; img-src 'self' data: blob: asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost; style-src 'self'; script-src 'self';">
+    <link rel="stylesheet" href="../shared/tokens.css">
+    <link rel="stylesheet" href="../shared/overlay-tooltip.css">
+    <link rel="stylesheet" href="../shared/tools.css">
+    <link rel="stylesheet" href="../shared/capture.css">
+    <link rel="stylesheet" href="snipper.css">
+    <script src="../shared/api-tauri.js"></script>
+    <script src="../shared/theme.js"></script>
+</head>
+
+<body>
+    <canvas id="screen-canvas"></canvas>
+    <canvas id="overlay-canvas"></canvas> <!-- dimming layer with selection hole -->
+    <canvas id="draw-canvas"></canvas> <!-- annotation layer -->
+
+
+    <div id="selection-box" class="selection-box hidden">
+        <div id="dimensions-label" class="dimensions-label">0 x 0</div>
+        <div class="resize-handle nw" data-handle="nw"></div>
+        <div class="resize-handle n" data-handle="n"></div>
+        <div class="resize-handle ne" data-handle="ne"></div>
+        <div class="resize-handle e" data-handle="e"></div>
+        <div class="resize-handle se" data-handle="se"></div>
+        <div class="resize-handle s" data-handle="s"></div>
+        <div class="resize-handle sw" data-handle="sw"></div>
+        <div class="resize-handle w" data-handle="w"></div>
+    </div>
+
+    <!-- Toolbar: draw with · ink, width, undo · what to do with the picture · close. The same
+         tools, in the same order, as the image editor's drawing bar (viewer.html). -->
+    <div id="toolbar" class="toolbar hidden">
+        <div class="tool-group">
+            <button class="bar-btn tool-btn" data-tool="pen" title="Kalem">
+                <svg viewBox="0 0 24 24">
+                    <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                </svg>
+            </button>
+            <button class="bar-btn tool-btn" data-tool="rect" title="Kare">
+                <svg viewBox="0 0 24 24">
+                    <rect x="4" y="4" width="16" height="16" rx="2" />
+                </svg>
+            </button>
+            <button class="bar-btn tool-btn" data-tool="circle" title="Yuvarlak">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" />
+                </svg>
+            </button>
+            <button class="bar-btn tool-btn" data-tool="arrow" title="Ok">
+                <svg viewBox="0 0 24 24">
+                    <line x1="4" y1="20" x2="20" y2="4" />
+                    <polyline points="12 4 20 4 20 12" />
+                </svg>
+            </button>
+            <button class="bar-btn tool-btn" data-tool="text" title="Metin">
+                <svg viewBox="0 0 24 24">
+                    <polyline points="4 7 4 4 20 4 20 7" />
+                    <line x1="9" y1="20" x2="15" y2="20" />
+                    <line x1="12" y1="4" x2="12" y2="20" />
+                </svg>
+            </button>
+            <button class="bar-btn tool-btn" data-tool="blur" title="Bulanıklaştır">
+                <svg viewBox="0 0 24 24">
+                    <path class="solid" d="M4 4h5.3v5.3H4zM14.7 4H20v5.3h-5.3zM9.3 9.3h5.4v5.4H9.3zM4 14.7h5.3V20H4zM14.7 14.7H20V20h-5.3z" />
+                </svg>
+            </button>
+        </div>
+        <div class="divider"></div>
+        <div class="ink-group">
+            <div class="drop-box">
+                <button class="bar-btn drop" id="color-toggle" title="Renkler">
+                    <span class="ink-now" id="current-color"></span>
+                </button>
+                <!-- The same seven the viewer's annotation bar offers, so a capture looks the
+                     same whether it is marked up fresh or pulled back out of the gallery.
+                     snipper.js paints each dot from its data-color: a style attribute would
+                     need 'unsafe-inline'. -->
+                <div class="drop-panel" id="color-group">
+                    <button type="button" class="color-dot" data-color="#ff3b30" title="Kırmızı"></button>
+                    <button type="button" class="color-dot" data-color="#ff9f0a" title="Turuncu"></button>
+                    <button type="button" class="color-dot" data-color="#ffd60a" title="Sarı"></button>
+                    <button type="button" class="color-dot" data-color="#32d74b" title="Yeşil"></button>
+                    <button type="button" class="color-dot" data-color="#0a84ff" title="Mavi"></button>
+                    <button type="button" class="color-dot" data-color="#ffffff" title="Beyaz"></button>
+                    <button type="button" class="color-dot" data-color="#000000" title="Siyah"></button>
+                </div>
+            </div>
+            <div class="drop-box" id="size-group">
+                <button class="bar-btn drop" id="size-btn" title="Kalınlık">
+                    <span class="stroke" id="size-now"></span>
+                </button>
+                <div class="drop-panel drop-list" id="size-panel">
+                    <button type="button" class="drop-item size" data-size="thin">
+                        <span class="stroke thin"></span>
+                        <span class="for-line">İnce</span><span class="for-writing">Küçük</span>
+                    </button>
+                    <button type="button" class="drop-item size" data-size="med">
+                        <span class="stroke med"></span>
+                        <span class="for-line">Orta</span><span class="for-writing">Orta</span>
+                    </button>
+                    <button type="button" class="drop-item size" data-size="thick">
+                        <span class="stroke thick"></span>
+                        <span class="for-line">Kalın</span><span class="for-writing">Büyük</span>
+                    </button>
+                    <button type="button" class="drop-item size" data-size="max">
+                        <span class="stroke max"></span>
+                        <span class="for-line">Çok kalın</span><span class="for-writing">Çok büyük</span>
+                    </button>
+                </div>
+            </div>
+            <button class="bar-btn" id="btn-undo" title="Geri Al (Ctrl/Cmd+Z)">
+                <svg viewBox="0 0 24 24">
+                    <path d="M3 7v6h6" />
+                    <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3" />
+                </svg>
+            </button>
+            <button class="bar-btn" id="btn-redo" title="İleri Al (Ctrl/Cmd+Y)">
+                <svg viewBox="0 0 24 24">
+                    <path d="M21 7v6h-6" />
+                    <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3" />
+                </svg>
+            </button>
+        </div>
+        <div class="divider"></div>
+        <div class="action-group">
+            <button class="bar-btn labelled primary" id="btn-copy" title="Panoya kopyala (Enter)">
+                <svg viewBox="0 0 24 24">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                </svg>
+                <span>Kopyala</span>
+            </button>
+            <button class="bar-btn labelled" id="btn-save" title="Dosyaya kaydet">
+                <svg viewBox="0 0 24 24">
+                    <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+                    <polyline points="17 21 17 13 7 13 7 21" />
+                    <polyline points="7 3 7 8 15 8" />
+                </svg>
+                <span>Kaydet</span>
+            </button>
+        </div>
+        <div class="divider"></div>
+        <button class="bar-btn close" id="btn-close" title="Kapat (Esc)">
+            <svg viewBox="0 0 24 24">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+        </button>
+    </div>
+
+    <!-- Magnifier next to the pointer: the pixels, the colour in the middle, where it is. -->
+    <div id="loupe" class="loupe">
+        <canvas id="loupe-canvas"></canvas>
+        <div class="loupe-info">
+            <div class="loupe-color"><span id="loupe-swatch" class="loupe-swatch"></span><span id="loupe-hex"></span></div>
+            <div id="loupe-pos" class="loupe-pos"></div>
+            <div class="loupe-hint loupe-hint-key"><kbd class="keycap">C</kbd><span>Rengi kopyala</span></div>
+            <div class="loupe-hint loupe-hint-click">Tıkla: rengi kopyala</div>
+            <div class="loupe-hint loupe-copied">
+                <svg viewBox="0 0 24 24">
+                    <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <span>Kopyalandı</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Colour-pick mode has its own hint: there is no area to select. -->
+    <div class="instruction color-hint">Rengini almak istediğiniz yere tıklayın.</div>
+
+    <div id="text-input-container" class="text-input-container hidden">
+        <div id="text-drag-handle" class="text-drag-handle" title="Sürükle">
+            <svg viewBox="0 0 24 24">
+                <circle cx="6" cy="8.5" r="1.8" />
+                <circle cx="12" cy="8.5" r="1.8" />
+                <circle cx="18" cy="8.5" r="1.8" />
+                <circle cx="6" cy="15.5" r="1.8" />
+                <circle cx="12" cy="15.5" r="1.8" />
+                <circle cx="18" cy="15.5" r="1.8" />
+            </svg>
+        </div>
+        <textarea id="text-input" class="text-input-field" placeholder="Metin gir" rows="1" autocomplete="off"></textarea>
+        <div class="text-input-actions">
+            <button id="text-cancel" class="text-btn text-btn-cancel" type="button" title="İptal" aria-label="İptal">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+            </button>
+            <button id="text-ok" class="text-btn text-btn-ok" type="button" title="Tamam" aria-label="Tamam">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round">
+                    <path d="M20 6 9 17l-5-5" />
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <div class="instruction">
+        <span>Metni veya resmi seçmek için alanı tarayın.</span>
+        <button type="button" id="btn-full" class="instruction-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+            </svg>
+            <span>Tüm ekran</span>
+            <kbd>Enter</kbd>
+        </button>
+    </div>
+    <script src="../shared/i18n.js"></script>
+    <script src="../shared/overlay-tooltip.js"></script>
+    <script src="../shared/canvas-guard.js"></script>
+    <script src="../shared/capture-ui.js"></script>
+    <script src="snipper.js"></script>
+</body>
+
+</html>

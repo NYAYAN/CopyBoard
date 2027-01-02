@@ -1,0 +1,105 @@
+{
+  "name": "copyboard",
+  "version": "3.5.0",
+  "description": "Gelişmiş Pano Yöneticisi ve OCR Aracı",
+  "main": "src/main/main.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NYAYAN/CopyBoard.git"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "start:electron": "electron .",
+    "dist:electron": "electron-builder",
+    "screenshots": "node scripts/capture-screens.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "test:electron": "electron test/electron-accelerator-check.js",
+    "test:scroller": "electron test/electron-scroller-check.js",
+    "test:rust": "cd src-tauri && cargo test"
+  },
+  "keywords": [],
+  "author": "Nurullah YAYAN",
+  "license": "ISC",
+  "type": "commonjs",
+  "build": {
+    "appId": "com.nurullahyayan.copyboard",
+    "productName": "CopyBoard",
+    "afterPack": "scripts/mac-adhoc-sign.js",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "NYAYAN",
+        "repo": "CopyBoard"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico",
+      "verifyUpdateCodeSignature": false,
+      "forceCodeSigning": false
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "icon.icns",
+      "category": "public.app-category.utilities",
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "CopyBoard, ekran kaydınıza mikrofon sesinizi eklemek için mikrofona erişim ister.",
+        "NSAppleEventsUsageDescription": "CopyBoard, hızlı yapıştırma sırasında seçtiğiniz öğeyi odaktaki uygulamaya yapıştırmak için Cmd+V tuş vuruşunu gönderir."
+      }
+    },
+    "dmg": {
+      "icon": "icon.icns"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "license": "installer_info.txt"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "icon.png",
+      "icon.ico",
+      "trayIcon.png",
+      "trayIcon@2x.png",
+      "native/mac-hotkey/index.js",
+      "native/mac-hotkey/package.json",
+      "native/mac-hotkey/build/Release/mac_hotkey.node",
+      "!**/*.map",
+      "!**/*.idb",
+      "!**/*.pdb"
+    ],
+    "extraResources": [
+      {
+        "from": "eng.traineddata",
+        "to": "tessdata/eng.traineddata"
+      },
+      {
+        "from": "tur.traineddata",
+        "to": "tessdata/tur.traineddata"
+      }
+    ],
+    "asarUnpack": [
+      "native/mac-hotkey/build/Release/*.node"
+    ]
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.1",
+    "electron": "^39.2.7",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "electron-store": "^8.1.0",
+    "electron-updater": "^6.3.9",
+    "tesseract.js": "^5.1.1"
+  }
+}

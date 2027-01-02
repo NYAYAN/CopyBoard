@@ -1,0 +1,26 @@
+.DS_Store
+node_modules
+dist
+CopyBoard-win32-x64
+
+# Security - Certificates & Keys
+*.pfx
+*.base64.txt
+.env
+
+# Large Files / Tesseract Models
+*.traineddata
+
+# Release artifacts (installers, release-notes archives, etc.)
+*.zip
+
+# Cache
+__pycache__
+*.log
+
+# Native addon build output — rebuilt by scripts/build-native.js on install
+native/*/build
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/

@@ -1,0 +1,1782 @@
+/* Main window. Colour, type, spacing, radius and motion all come from
+   ../shared/tokens.css — nothing in here should hard-code a hex value or a px font size.
+   Anything that does is a bug, not a shortcut. */
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: var(--fs-md);
+    line-height: var(--lh-tight);
+    overflow: hidden;
+    /* A clipboard manager exists to move text somewhere else; selecting text *inside* it
+       is never the point, and a stray drag-select over a row looks like a bug. Content
+       that is genuinely meant to be read and copied opts back in via .selectable. */
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.selectable {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.hidden {
+    display: none !important;
+}
+
+/* The UA rule for [hidden] is display:none at (0,1,0), so ANY class rule here that sets
+   display beats it — .search-clear, .set-row and .danger-zone all did, and stayed on
+   screen while marked hidden. Author-level and !important, so `el.hidden = true` means
+   what it says everywhere in this window. */
+[hidden] {
+    display: none !important;
+}
+
+.app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+/* ── Views ─────────────────────────────────────────────────────────────────────
+   Exactly one view is on screen, and data-view on .app names it. Previously each
+   view's visibility was expressed as the *absence* of another view's class, through
+   :has() on the container — so "which view am I in" had no single answer to read. */
+.view {
+    display: none;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.app[data-view="history"] .view-history,
+.app[data-view="gallery"] .view-gallery,
+.app[data-view="videos"] .view-videos,
+.app[data-view="settings"] .view-settings {
+    display: flex;
+}
+
+/* ── Title bar ─────────────────────────────────────────────────────────────────
+   The whole bar drags the window; every control inside it opts out. WebKit does not know
+   app-region: for the Mac the same is said in the HTML, with data-tauri-drag-region. */
+.titlebar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-4);
+    height: 40px;
+    padding: 0 var(--sp-4) 0 var(--sp-5);
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--border-subtle);
+    -webkit-app-region: drag;
+}
+
+.titlebar-lead {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-width: 0;
+}
+
+.titlebar-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+}
+
+.brand-mark {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--r-xs);
+    /* The icon is decorative next to the wordmark; it must not eat the drag region. */
+    pointer-events: none;
+}
+
+.brand-name,
+.view-title {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* Sub-views swap the identity for "← <name>", so there is one way back instead of a
+   row of icons where the user has to work out which one is currently lit.
+   Scoped to .titlebar rather than written bare: a bare [data-when] selector ties with
+   .icon-btn/.brand on specificity, and whichever came last in the file would win. */
+.titlebar [data-when="sub"] {
+    display: none;
+}
+
+.app:not([data-view="history"]) .titlebar [data-when="history"] {
+    display: none;
+}
+
+.app:not([data-view="history"]) .titlebar .back-btn[data-when="sub"] {
+    display: flex;
+}
+
+.app:not([data-view="history"]) .titlebar .view-title[data-when="sub"] {
+    display: block;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────────────- */
+.icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.icon-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.icon-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.icon-btn:active {
+    background: var(--surface-active);
+}
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    height: var(--ctl-h);
+    padding: 0 var(--sp-5);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        border-color var(--dur-fast) var(--ease-standard);
+}
+
+.btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+.btn:hover {
+    background: var(--surface-active);
+    border-color: var(--border-strong);
+}
+
+.btn.primary {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.btn.primary:hover {
+    background: var(--accent-solid-hover);
+    border-color: var(--accent-solid-hover);
+}
+
+.btn.danger {
+    background: var(--danger-soft);
+    border-color: var(--danger-soft-strong);
+    color: var(--danger);
+}
+
+.btn.danger:hover {
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
+    color: #fff;
+}
+
+.btn.danger-solid {
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
+    color: #fff;
+}
+
+.btn.danger-solid:hover {
+    background: var(--danger-solid-hover);
+    border-color: var(--danger-solid-hover);
+}
+
+.icon-btn.spinning svg,
+.btn.spinning svg {
+    animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ── Filter bar (search + segmented control) ──────────────────────────────────- */
+.filterbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-4) var(--sp-5);
+}
+
+.search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.search-icon {
+    position: absolute;
+    left: 9px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-tertiary);
+    pointer-events: none;
+}
+
+.search input {
+    width: 100%;
+    height: var(--ctl-h);
+    padding: 0 26px 0 29px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    outline: none;
+    transition: border-color var(--dur-fast) var(--ease-standard),
+        box-shadow var(--dur-fast) var(--ease-standard),
+        background var(--dur-fast) var(--ease-standard);
+}
+
+.search input::placeholder {
+    color: var(--text-tertiary);
+}
+
+.search input:focus {
+    border-color: var(--accent);
+    background: var(--bg-raised);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.search-clear {
+    position: absolute;
+    right: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+}
+
+.search-clear svg {
+    width: 12px;
+    height: 12px;
+}
+
+.search-clear:hover {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+/* The selected pill is an accent tint, not a block of solid accent. Both themes read it
+   the same way, and it stops the filter from being the loudest thing in the window. */
+.segmented {
+    flex: 0 0 auto;
+    display: flex;
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+}
+
+.seg {
+    height: 24px;
+    padding: 0 var(--sp-4);
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.seg:hover {
+    color: var(--text-primary);
+}
+
+.seg.active {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+    color: var(--accent-text);
+    font-weight: var(--fw-semibold);
+}
+
+/* ── History list ─────────────────────────────────────────────────────────────- */
+.list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: var(--sp-4);
+    outline: none;
+}
+
+/* Day headings, so a wall of identical "16.08.2026 14:17" stamps can collapse into a
+   heading plus a bare clock time per row. Sticky, because the heading is only useful
+   while you can still see which group you are scrolled into. */
+.list-group {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: var(--sp-5) var(--sp-5) var(--sp-2);
+    background: var(--bg-base);
+    color: var(--text-tertiary);
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-semibold);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    height: 34px;
+    margin: 0 var(--sp-3);
+    padding: 0 var(--sp-4);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    position: relative;
+    transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.row:hover {
+    background: var(--surface-hover);
+}
+
+/* Keyboard selection. Deliberately louder than hover: it is the thing Enter will act on,
+   and it has to be findable after the list scrolls under it. */
+.row.selected {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.row.copied,
+.row.copied:hover {
+    background: var(--success-soft);
+    box-shadow: inset 0 0 0 1px var(--success);
+}
+
+.row.dragging {
+    opacity: 0.45;
+}
+
+.row.drop-target {
+    box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Leading slot: what KIND of thing this is. A list where a URL, a password, a hex colour
+   and a paragraph of prose are all rendered as identical grey text makes the user read
+   every row to find the one they want. */
+.row-icon {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--text-tertiary);
+}
+
+.row-icon svg {
+    width: 14px;
+    height: 14px;
+}
+
+.row.selected .row-icon {
+    color: var(--accent-text);
+}
+
+/* A colour is the one content type that can show itself. */
+.row-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px rgba(var(--fg-rgb), 0.25);
+}
+
+.row-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-primary);
+}
+
+/* Structured content reads better in mono: a hex colour, a path or a code fragment is
+   scanned character by character, not word by word. */
+.row-text.mono {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+
+.row-note {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    color: var(--accent-text);
+}
+
+.row-note svg {
+    width: 12px;
+    height: 12px;
+}
+
+/* Trailing slot. Fixed width so swapping the timestamp for the action buttons on hover
+   doesn't re-flow the row text — the old markup solved that with an opaque gradient
+   plate that slid over the content instead. */
+.row-trail {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    width: 70px;
+}
+
+.row-time {
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.row-actions {
+    display: none;
+    gap: var(--sp-1);
+}
+
+.row:hover .row-actions,
+.row.selected .row-actions,
+.row:focus-within .row-actions {
+    display: flex;
+}
+
+.row:hover .row-time,
+.row.selected .row-time,
+.row:focus-within .row-time {
+    display: none;
+}
+
+/* 22 wide and 2 apart: one every 24px, the least a finger or a hurried pointer needs. */
+.action-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 24px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.action-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+.action-btn:hover {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+.action-btn.star.on {
+    color: var(--warning);
+}
+
+.action-btn.note.on {
+    color: var(--accent-text);
+}
+
+.action-btn.delete:hover {
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+.drag-handle {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 20px;
+    margin-left: calc(var(--sp-4) * -1);
+    color: var(--text-tertiary);
+    opacity: 0;
+    cursor: grab;
+    transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.row:hover .drag-handle {
+    opacity: 0.7;
+}
+
+.drag-handle svg {
+    width: 12px;
+    height: 12px;
+}
+
+/* ── Empty states ─────────────────────────────────────────────────────────────- */
+.empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    height: 100%;
+    /* A little above the middle, where the eye takes the middle to be. */
+    padding: var(--sp-6) var(--sp-8) 72px;
+    text-align: center;
+    color: var(--text-tertiary);
+}
+
+.empty svg {
+    width: 28px;
+    height: 28px;
+    padding: 14px;
+    box-sizing: content-box;
+    margin-bottom: var(--sp-3);
+    border-radius: var(--r-xl);
+    background: var(--bg-inset);
+    color: var(--text-secondary);
+}
+
+.empty-title {
+    font-size: var(--fs-md);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+}
+
+.empty-desc {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-normal);
+    max-width: 32ch;
+}
+
+/* ── Status bar ───────────────────────────────────────────────────────────────-
+   Half live count, half the keyboard contract. The shortcuts are new; one nobody can
+   see is one nobody uses. */
+.statusbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-4);
+    height: 26px;
+    padding: 0 var(--sp-5);
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--fs-2xs);
+    color: var(--text-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.hints {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+}
+
+.hint {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+}
+
+kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-xs);
+    background: var(--bg-inset);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-2xs);
+    line-height: 1;
+}
+
+kbd+kbd {
+    margin-left: 1px;
+}
+
+/* ── Settings ─────────────────────────────────────────────────────────────────- */
+.view-settings {
+    overflow-y: auto;
+    padding: var(--sp-4) var(--sp-5) var(--sp-6);
+    /* Reaching a control with the keyboard brings the explanation under it along. */
+    scroll-padding-block: var(--sp-4) 64px;
+    gap: var(--sp-3);
+}
+
+.settings-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    margin-bottom: var(--sp-2);
+}
+
+.settings-search input {
+    width: 100%;
+    height: var(--ctl-h);
+    padding: 0 var(--sp-4) 0 29px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    outline: none;
+    transition: border-color var(--dur-fast) var(--ease-standard),
+        box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.settings-search input::placeholder {
+    color: var(--text-tertiary);
+}
+
+.settings-search input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.settings-no-match {
+    padding: var(--sp-7) var(--sp-4);
+    text-align: center;
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+}
+
+.card {
+    flex: 0 0 auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-lg);
+    background: var(--bg-raised);
+    /* Deliberately NOT overflow:hidden. Nothing inside needs clipping to the radius (the
+       header and body are transparent), and hiding overflow makes the card a scroll
+       container: scrollIntoView on the colour popover then scrolled the CARD instead of
+       the panel, pushing the card's own heading out of sight, and the popover itself was
+       clipped at the card's edge. */
+}
+
+.card-head-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding-right: var(--sp-5);
+}
+
+.card-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: var(--sp-5);
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-md);
+    font-weight: var(--fw-semibold);
+    text-align: left;
+    border-radius: var(--r-lg);
+    cursor: pointer;
+}
+
+.card-head:focus-visible {
+    outline-offset: -2px;
+    border-radius: var(--r-lg);
+}
+
+.card-head:hover:not(:disabled) .chev {
+    color: var(--text-secondary);
+}
+
+/* Nothing to disclose — the widget's settings only exist while it is switched on. */
+.card-head:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.chev {
+    flex: 0 0 auto;
+    width: 13px;
+    height: 13px;
+    color: var(--text-tertiary);
+    transition: transform var(--dur-med) var(--ease-out),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.card-head[aria-expanded="true"] .chev {
+    transform: rotate(90deg);
+}
+
+.card-body {
+    display: flex;
+    flex-direction: column;
+    padding: 0 var(--sp-5) var(--sp-2);
+}
+
+.card-body[hidden] {
+    display: none;
+}
+
+/* A setting is a label, an explanation of what it does, and a control. The old rows were
+   "Maksimum Kayıt:" — a colon and a number, with the meaning left to the reader.
+
+   The name and the control share the first line; the explanation has the whole width
+   under both. Beside the control it was squeezed to whatever the control left over, and
+   seven shortcuts explained themselves three words to a line. .set-label steps aside
+   (contents) so that its two texts can take their own places in this grid. */
+.set-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px var(--sp-5);
+    padding: 10px 0;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.card-body>.set-row:first-child {
+    border-top: none;
+    padding-top: var(--sp-2);
+}
+
+.set-label {
+    display: contents;
+    cursor: default;
+}
+
+.set-title {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    color: var(--text-primary);
+}
+
+.set-desc {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    font-size: var(--fs-xs);
+    line-height: var(--lh-normal);
+    color: var(--text-tertiary);
+}
+
+.set-row>.control,
+.set-row>.switch,
+.set-row>.btn,
+.set-row>.shortcut-control {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+/* A list whose values are sentences gets a line of its own. */
+.set-row.wide>.control {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    width: 100%;
+    margin-top: var(--sp-2);
+}
+
+.set-note {
+    padding: var(--sp-4) 0 var(--sp-5);
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-normal);
+    color: var(--text-tertiary);
+}
+
+.shortcut-control {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    flex: 0 0 auto;
+}
+
+/* ── Form controls ────────────────────────────────────────────────────────────- */
+.control {
+    flex: 0 0 auto;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    outline: none;
+    transition: border-color var(--dur-fast) var(--ease-standard),
+        box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.control:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* The open list lives in shared/select.css — it is the same panel in every window.
+   What stays here is this window's closed control. */
+.select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    height: var(--ctl-h);
+    /* Tighter on the arrow side than the label side, which is where the eye reads. */
+    padding: 0 var(--sp-3) 0 var(--sp-4);
+    /* The value is drawn by the UA in a shadow button no author rule can reach, so there is
+       no ellipsis to fall back to: it stays on one line, and a microphone with a very long
+       name is cut at the edge of the field. The open list is in the top layer and is not. */
+    white-space: nowrap;
+    overflow: clip;
+    cursor: pointer;
+}
+
+/* Quieter than the value it sits next to. */
+.select::picker-icon {
+    color: var(--text-tertiary);
+}
+
+/* Open reads like focus, because it is: the control is the thing taking keys. */
+.select:open {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.number {
+    width: 68px;
+    height: var(--ctl-h);
+    padding: 0 var(--sp-3);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.shortcut {
+    width: 124px;
+    height: var(--ctl-h);
+    padding: 0 var(--sp-3);
+    text-align: center;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+}
+
+.shortcut:hover {
+    border-color: var(--border-strong);
+}
+
+/* Keeps its binding when switched off (so turning it back on restores it), but reads
+   as inert and can't be re-recorded. */
+.shortcut.disabled {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
+/* ── Colour picker ────────────────────────────────────────────────────────────
+   In-window, because the OS colour panel steals focus and this window hides on blur.
+   See modules/color-picker.js. */
+.color-row {
+    position: relative;
+    /* the popover anchors to this row */
+}
+
+.color-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: var(--ctl-h);
+    padding: 0;
+    cursor: pointer;
+}
+
+.color-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px rgba(var(--fg-rgb), 0.25);
+}
+
+.color-popover {
+    position: absolute;
+    top: calc(100% - var(--sp-2));
+    right: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    width: 188px;
+    padding: var(--sp-5);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-lg);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-lg);
+}
+
+.cp-swatches {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: var(--sp-3);
+}
+
+.cp-swatch {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-sm);
+    box-shadow: inset 0 0 0 1px rgba(var(--fg-rgb), 0.2);
+    cursor: pointer;
+    transition: transform var(--dur-fast) var(--ease-standard);
+}
+
+.cp-swatch:hover {
+    transform: scale(1.12);
+}
+
+/* A ring in the popover's own background so it reads on any swatch colour. */
+.cp-swatch.active {
+    box-shadow: 0 0 0 2px var(--bg-overlay), 0 0 0 4px var(--accent);
+}
+
+.cp-hue {
+    width: 100%;
+    height: 16px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+}
+
+.cp-hue::-webkit-slider-runnable-track {
+    height: 10px;
+    border-radius: var(--r-full);
+    box-shadow: inset 0 0 0 1px rgba(var(--fg-rgb), 0.15);
+    background: linear-gradient(to right,
+            hsl(0 62% 58%), hsl(60 62% 58%), hsl(120 62% 58%),
+            hsl(180 62% 58%), hsl(240 62% 58%), hsl(300 62% 58%), hsl(359 62% 58%));
+}
+
+.cp-hue::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -2px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: transparent;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.cp-hex {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    height: 26px;
+    padding: 0 var(--sp-3);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-sm);
+    background: var(--bg-inset);
+}
+
+.cp-hash {
+    color: var(--text-tertiary);
+    font-size: var(--fs-sm);
+}
+
+.cp-hex input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    outline: none;
+}
+
+.range {
+    width: 110px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+}
+
+.range:focus {
+    box-shadow: none;
+}
+
+.range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: var(--r-full);
+    background: var(--surface-active);
+}
+
+.range::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: var(--shadow-sm);
+}
+
+.range:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* Sliding switch. Purely visual — it stays a real checkbox, so .checked, change events
+   and <label for> keep working untouched. */
+.switch {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 20px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-full);
+    background: var(--surface-active);
+    cursor: pointer;
+    transition: background var(--dur-med) var(--ease-standard),
+        border-color var(--dur-med) var(--ease-standard);
+}
+
+.switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: var(--shadow-sm);
+    transition: transform var(--dur-med) var(--ease-out);
+}
+
+.switch:hover {
+    border-color: var(--border-strong);
+}
+
+.switch:checked {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+}
+
+.switch:checked::after {
+    transform: translateX(14px);
+}
+
+.switch.sm {
+    width: 28px;
+    height: 17px;
+}
+
+.switch.sm::after {
+    width: 11px;
+    height: 11px;
+}
+
+.switch.sm:checked::after {
+    transform: translateX(11px);
+}
+
+/* ── Danger zone ──────────────────────────────────────────────────────────────- */
+/* Set apart and recognisable, not the loudest thing in the settings: the red is on the
+   button, which is the part that does something. */
+.danger-zone {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 3px var(--sp-5);
+    margin-top: var(--sp-3);
+    padding: var(--sp-5);
+    border: 1px solid var(--danger-soft-strong);
+    border-radius: var(--r-lg);
+}
+
+.danger-zone .set-desc {
+    grid-column: 1;
+}
+
+.danger-zone .btn {
+    grid-column: 2;
+    grid-row: 1 / 3;
+}
+
+/* ── Screenshot gallery ───────────────────────────────────────────────────────- */
+.gallery-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--sp-4) var(--sp-5);
+}
+
+.btn-group {
+    display: flex;
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+}
+
+.btn-group button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 24px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.btn-group button svg {
+    width: 14px;
+    height: 14px;
+}
+
+/* Two actions, not a choice between two: no track around them. */
+.btn-group.plain {
+    padding: 0;
+    border-color: transparent;
+    background: none;
+}
+
+.btn-group.plain button {
+    height: 28px;
+}
+
+.btn-group.plain button svg {
+    width: 16px;
+    height: 16px;
+}
+
+.btn-group button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.btn-group button:not(:disabled):hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.btn-group button.active {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-ring);
+    color: var(--accent-text);
+}
+
+.gallery-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    /* Rows keep their content height and the grid scrolls. Without this the grid has a
+       definite height from the flex column, and because .gallery-item is overflow:hidden
+       (which zeroes a grid item's automatic minimum size) the rows were squeezed to fit —
+       fifteen 20px slivers instead of five 92px thumbnails. */
+    align-content: start;
+    grid-auto-rows: min-content;
+    gap: var(--sp-4);
+    padding: 0 var(--sp-5) var(--sp-6);
+    outline: none;
+}
+
+.gallery-grid.single {
+    grid-template-columns: 1fr;
+}
+
+.gallery-item {
+    position: relative;
+    border-radius: var(--r-md);
+    overflow: hidden;
+    background: var(--bg-inset);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+    cursor: pointer;
+}
+
+/* A ring rather than a border, which would shift the picture by a pixel. It lies ON the
+   card: as a shadow of the card itself it was painted under the picture, and a selected
+   screenshot looked like any other. The dark line inside it keeps it apart from a picture
+   that is violet at the edge. */
+.gallery-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    border-radius: inherit;
+    pointer-events: none;
+}
+
+.gallery-item:hover::before {
+    box-shadow: inset 0 0 0 2px var(--border-strong);
+}
+
+.gallery-item.selected::before {
+    box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 3px rgba(0, 0, 0, 0.35);
+}
+
+/* The height has a floor the eye doesn't see: the action column is four 24px buttons with
+   --sp-1 between them and --sp-2 top and bottom, which needs 110px. Anything shorter cuts
+   the last one (Sil) in half. */
+.gallery-item img {
+    display: block;
+    width: 100%;
+    height: 112px;
+    object-fit: cover;
+}
+
+.gallery-grid.single .gallery-item img {
+    height: 170px;
+}
+
+/* The action buttons used to sit on every thumbnail permanently — four opaque chips
+   covering the right-hand third of every screenshot in the grid, so the grid showed you
+   less of the thing you were trying to identify than it hid. They come out on hover now,
+   over a scrim that keeps white icons legible on a pale screenshot. */
+.gallery-item::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to left, rgba(0, 0, 0, 0.62), transparent 55%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+/* Hover only, not .selected. The grid always carries a selection — the keyboard cursor
+   starts on the newest shot — so including it here darkened and armed the first thumbnail
+   permanently, which read as a button bar stuck open on an item nobody was pointing at.
+   The selection still shows: it keeps the accent ring. The buttons are the mouse's
+   affordance, and the keys that do the same jobs are listed in the status bar. */
+.gallery-item:hover::after {
+    opacity: 1;
+}
+
+.shot-actions {
+    position: absolute;
+    top: var(--sp-2);
+    right: var(--sp-2);
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.gallery-item .shot-actions {
+    z-index: 2;
+}
+
+.gallery-item:hover .shot-actions,
+.video-item:hover .shot-actions,
+/* Klavyeyle gezinirken de erişilebilsin: seçili kartın düğmeleri görünür. */
+.video-item.selected .shot-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.shot-actions button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-sm);
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.shot-actions button svg {
+    width: 14px;
+    height: 14px;
+}
+
+.shot-actions button:hover {
+    background: var(--accent-solid);
+}
+
+.shot-actions button.act-del:hover,
+.shot-actions button[data-act="delete"]:hover {
+    background: var(--danger-solid);
+}
+
+/* A chip, not a full-width gradient bar: when a screenshot was taken and how long a video
+   lasts are labels on the picture, not a caption that earns a sixth of its height. */
+.shot-time,
+.video-dur {
+    position: absolute;
+    left: var(--sp-3);
+    bottom: var(--sp-3);
+    z-index: 1;
+    padding: 2px var(--sp-3);
+    border-radius: var(--r-xs);
+    background: rgba(0, 0, 0, 0.66);
+    color: #fff;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-medium);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
+/* "Copied", over the picture that was copied. Covers the time chip and the hover buttons
+   on purpose — for this one second it is the only thing the card has to say — but lets
+   clicks through to them. The scrim is dark enough for white text on a white screenshot.
+
+   The way out is a second animation with a delay rather than one long one: reduced motion
+   cuts durations and not delays, so there the tick still stands for its 0.9 s. */
+.shot-copied {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    border-radius: inherit;
+    background: rgba(0, 0, 0, 0.6);
+    /* Most captures are text on white; without this their lines read through the word. */
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    box-shadow: inset 0 0 0 2px var(--success);
+    color: #fff;
+    pointer-events: none;
+    animation: shot-copied-in var(--dur-fast) var(--ease-standard),
+        shot-copied-out var(--dur-med) var(--ease-standard) 0.9s forwards;
+}
+
+/* --bg-base for the stroke: near-black on the dark theme's bright green, near-white on the
+   light theme's deep one. White would be 2:1 on the former. */
+.shot-copied-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-full);
+    background: var(--success);
+    color: var(--bg-base);
+    animation: shot-copied-pop var(--dur-slow) var(--ease-out),
+        shot-copied-pulse 0.5s var(--ease-out) 0.1s;
+}
+
+.shot-copied-mark svg {
+    width: 22px;
+    height: 22px;
+}
+
+.shot-copied-mark path {
+    stroke-dasharray: 1;
+    animation: shot-copied-draw var(--dur-slow) var(--ease-out) 0.12s backwards;
+}
+
+.shot-copied-text {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    animation: shot-copied-rise var(--dur-med) var(--ease-out) 0.08s backwards;
+}
+
+@keyframes shot-copied-in {
+    from { opacity: 0; }
+}
+
+@keyframes shot-copied-out {
+    to { opacity: 0; }
+}
+
+@keyframes shot-copied-pop {
+    from { transform: scale(0.4); }
+}
+
+@keyframes shot-copied-pulse {
+    from { box-shadow: 0 0 0 0 var(--success); }
+    to { box-shadow: 0 0 0 14px transparent; }
+}
+
+@keyframes shot-copied-draw {
+    from { stroke-dashoffset: 1; }
+}
+
+@keyframes shot-copied-rise {
+    from { opacity: 0; transform: translateY(4px); }
+}
+
+/* Nothing to lay out: the message stands in the middle, as it does in the list. */
+.gallery-grid.vacant {
+    display: block;
+}
+
+/* ── Modals ───────────────────────────────────────────────────────────────────- */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-6);
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    transition: opacity var(--dur-med) var(--ease-standard);
+}
+
+.modal-overlay.hidden {
+    display: flex !important;
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+}
+
+.modal {
+    width: 100%;
+    max-width: 300px;
+    padding: var(--sp-6);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-lg);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-lg);
+}
+
+.modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-4);
+}
+
+.modal h3 {
+    font-size: var(--fs-lg);
+    font-weight: var(--fw-semibold);
+    color: var(--text-primary);
+}
+
+.modal-text {
+    margin-top: var(--sp-4);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-normal);
+    color: var(--text-secondary);
+    /* The dialog quotes the item being removed, and a clipboard entry is often one
+       unbroken token — an API key, a URL — with nowhere to wrap. */
+    overflow-wrap: anywhere;
+}
+
+/* Confirmation for "note copied": the modal stays open, so the button itself is the
+   only place that can say it worked. */
+.icon-btn.copied {
+    color: var(--success);
+}
+
+.note-view,
+.note-input {
+    width: 100%;
+    margin: var(--sp-5) 0 0;
+    padding: var(--sp-4);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-md);
+    line-height: var(--lh-normal);
+}
+
+.note-view {
+    min-height: 72px;
+    max-height: 220px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.note-input {
+    resize: none;
+    outline: none;
+    transition: border-color var(--dur-fast) var(--ease-standard),
+        box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.note-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.modal-actions {
+    display: flex;
+    gap: var(--sp-4);
+    margin-top: var(--sp-6);
+}
+
+.modal-actions .btn {
+    flex: 1;
+    height: var(--ctl-h-lg);
+}
+
+/* ── Shared in-page tooltip ───────────────────────────────────────────────────-
+   Native `title` tooltips are drawn by the OS in their own window at the normal window
+   level; this window is always-on-top, so they render BEHIND it and are never seen. */
+.app-tooltip {
+    position: fixed;
+    z-index: 9999;
+    max-width: 300px;
+    max-height: 260px;
+    overflow: hidden;
+    padding: var(--sp-4) var(--sp-5);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-md);
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-normal);
+    white-space: pre-wrap;
+    word-break: break-word;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.app-tooltip.visible {
+    opacity: 1;
+}
+
+
+
+
+/* ── Video galerisi ────────────────────────────────────────────────────────────
+   Ekran görüntüsü ızgarasının kart iskeletini (`.gallery-item`) paylaşıyor: aynı
+   sütun sayısı, aynı seçim/vurgu davranışı. Fark, kartın altında bir bilgi şeridi
+   taşıması — bir videonun küçük resmi tek başına hangi kayıt olduğunu söylemiyor,
+   süre ve tarih söylüyor. */
+.video-item {
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+}
+
+.video-thumb {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.video-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Küçük resmi çıkarılamayan kayıt için yer tutucu — kart boş görünmesin. Çizim, yazı
+   değil: "▶" karakterini macOS renkli simge olarak basıyor. */
+.video-thumb.empty {
+    height: auto;
+    padding: 0;
+}
+
+.video-thumb.empty::after {
+    content: '';
+    width: 26px;
+    height: 26px;
+    background: rgba(255, 255, 255, 0.6);
+    -webkit-mask: var(--play) center / contain no-repeat;
+    mask: var(--play) center / contain no-repeat;
+    --play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M7 4.5v15l12-7.5z'/%3E%3C/svg%3E");
+}
+
+.video-meta {
+    padding: var(--sp-3) var(--sp-4) var(--sp-4);
+    min-width: 0;
+}
+
+.video-name {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.video-sub {
+    margin-top: 2px;
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Düğmeler küçük resmin sağ üstünde — bilgi şeridinin üstüne binmesinler. */
+.video-item .shot-actions {
+    top: var(--sp-2);
+    right: var(--sp-2);
+    flex-direction: column;
+}
+
+/* ── Tek sütunda kart YATAY ────────────────────────────────────────────────────
+   İki sütunda kart dikey duruyor (küçük resim üstte) çünkü genişlik dar. Tek
+   sütunda ise satır boyu uzuyor ve dikey kart hem küçük resmi gereksiz büyütüyor
+   hem de ad/tarih şeridini kaybediyor; yan yana yerleşim aynı yüksekliğe çok daha
+   fazla bilgi sığdırıyor. */
+.gallery-grid.single .video-item {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    align-items: start;
+    gap: var(--sp-5);
+    padding: var(--sp-3);
+}
+
+.gallery-grid.single .video-thumb {
+    border-radius: var(--r-sm);
+}
+
+.gallery-grid.single .video-meta {
+    padding: var(--sp-3) 0 0;
+}
+
+.gallery-grid.single .video-name {
+    font-size: var(--fs-md);
+}
+
+.gallery-grid.single .video-sub {
+    font-size: var(--fs-sm);
+}
+
+/* Yatay kartta düğmeler sağ altta, yan yana; yazı üstte satırın tamamını kullanıyor. */
+.gallery-grid.single .video-item .shot-actions {
+    top: auto;
+    right: var(--sp-3);
+    bottom: var(--sp-3);
+    flex-direction: row;
+}
+
+/* ── Bölüm başlığı özeti ───────────────────────────────────────────────────────
+   Kapalı bir akordeonda başlıktan başka bilgi yok; özet o boşluğu dolduruyor.
+   Sağa yaslı ve soluk: başlığın kendisiyle yarışmıyor, göz önce bölüm adını
+   okuyor. Sığmazsa kırpılıyor — özet, tam metni değil fikri vermek için var. */
+.card-sum {
+    margin-left: auto;
+    padding-left: var(--sp-2);
+    color: var(--text-tertiary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-regular);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 55%;
+}
+
+/* Bölüm açıkken özet gereksiz — değerler zaten aşağıda duruyor ve iki kez
+   göstermek başlığı gürültüye çeviriyor. */
+.card-head[aria-expanded="true"] .card-sum {
+    opacity: 0;
+}

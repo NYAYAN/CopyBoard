@@ -1,0 +1,422 @@
+/* The tools: every button, divider and colour dot on a bar that works on a picture, and the
+ * handles that change the size of something on it. The capture overlays and the image editor
+ * are the same tools in two places, so they are the same buttons and the same handles.
+ *
+ * Load AFTER tokens.css, BEFORE capture.css and the window's own stylesheet. */
+
+.divider {
+    flex: none;
+    width: 1px;
+    height: 20px;
+    margin: 0 var(--sp-2);
+    background: var(--overlay-border);
+}
+
+/* ── Buttons ───────────────────────────────────────────────────────────────── */
+
+.bar-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    flex: none;
+    box-sizing: border-box;
+    min-width: var(--tool-size);
+    height: var(--tool-size);
+    padding: 0;
+    border: none;
+    /* The bar's 12px corner less its 4px padding: the two curves run side by side. */
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--overlay-text-dim);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.bar-btn svg {
+    flex: none;
+    width: var(--tool-icon);
+    height: var(--tool-icon);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* Parts of an icon that are shapes rather than lines. */
+.bar-btn svg .solid {
+    fill: currentColor;
+    stroke: none;
+}
+
+/* :not(:disabled) rather than an override afterwards — an override would have to repaint
+   the button's resting background, and it would guess wrong for .primary. */
+.bar-btn:hover:not(:disabled) {
+    background: var(--overlay-hover);
+    color: var(--overlay-text);
+}
+
+.bar-btn:active:not(:disabled) {
+    background: var(--overlay-active);
+}
+
+/* A selected tool, a sound that is being recorded: on. */
+.bar-btn.active,
+.bar-btn.active:hover:not(:disabled) {
+    background: var(--overlay-on);
+    box-shadow: inset 0 0 0 1px var(--overlay-on-ring);
+    color: var(--overlay-on-text);
+}
+
+.bar-btn.labelled {
+    padding: 0 var(--sp-5) 0 10px;
+    color: var(--overlay-text);
+}
+
+/* What the bar is for. One per bar. */
+.bar-btn.primary {
+    background: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.bar-btn.primary:hover:not(:disabled),
+.bar-btn.primary:active:not(:disabled) {
+    background: var(--accent-solid-hover);
+    color: var(--text-on-accent);
+}
+
+/* The same, for recording: red is what a record button is recognised by. */
+.bar-btn.record {
+    background: var(--danger-solid);
+    color: #fff;
+}
+
+.bar-btn.record:hover:not(:disabled),
+.bar-btn.record:active:not(:disabled) {
+    background: var(--danger-solid-hover);
+    color: #fff;
+}
+
+.bar-btn.close:hover:not(:disabled) {
+    background: var(--danger-solid);
+    color: #fff;
+}
+
+/* Inert: nothing to undo yet, or a picture is being encoded. */
+.bar-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* The one that was pressed spins where its icon was. In the icon's place rather than in
+   the label, so the button keeps its width — a control that resizes under the cursor is a
+   control you misclick — and the button keeps saying what it IS rather than what it is
+   doing. It stays lit while the rest of the bar dims. */
+.bar-btn.busy {
+    opacity: 1;
+}
+
+.bar-btn.busy svg {
+    display: none;
+}
+
+.bar-btn.busy::before {
+    content: '';
+    flex: none;
+    /* border-box, so the ring occupies exactly the space the icon did. */
+    box-sizing: border-box;
+    width: var(--tool-icon);
+    height: var(--tool-icon);
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: bar-btn-spin 0.7s linear infinite;
+}
+
+@keyframes bar-btn-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bar-btn.busy::before {
+        animation: none !important;
+        opacity: 0.6;
+    }
+}
+
+.bar-btn:focus-visible,
+.color-dot:focus-visible,
+.drop-item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ── A button and the panel it opens ───────────────────────────────────────── */
+
+/* Opened and placed by CopyBoardCaptureUI.dropdown (capture-ui.js). The panel opens next to
+   its button rather than inside the bar: a bar that grows moves every other button out from
+   under the pointer. */
+.drop-box {
+    position: relative;
+    display: flex;
+    flex: none;
+}
+
+/* The button shows what is chosen, the chevron that there is more to choose from. */
+.bar-btn.drop {
+    width: 44px;
+}
+
+.bar-btn.drop::after {
+    content: '';
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-left: -1px;
+    background: currentColor;
+    -webkit-mask: var(--chevron) center / contain no-repeat;
+    mask: var(--chevron) center / contain no-repeat;
+}
+
+.bar-btn.drop.open,
+.bar-btn.drop.open:hover:not(:disabled) {
+    background: var(--overlay-active);
+    color: var(--overlay-text);
+}
+
+/* Hidden, but laid out: its height decides which way it opens. */
+.drop-panel {
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 50%;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    padding: var(--sp-4) var(--sp-2);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    background: var(--overlay-surface);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    box-shadow: var(--overlay-shadow);
+    opacity: 0;
+    visibility: hidden;
+    /* While it fades, a press is already meant for what is under it. */
+    pointer-events: none;
+    transform: translate(-50%, -4px);
+    transition: opacity var(--dur-fast) var(--ease-standard),
+        transform var(--dur-med) var(--ease-out),
+        visibility 0s linear var(--dur-med);
+}
+
+.drop-panel.up {
+    top: auto;
+    bottom: calc(100% + 10px);
+    transform: translate(-50%, 4px);
+}
+
+.drop-panel.open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translate(-50%, 0);
+    transition-delay: 0s;
+}
+
+/* One choice per line. */
+.drop-list {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+}
+
+.drop-item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-5);
+    height: 30px;
+    padding: 0 var(--sp-5) 0 10px;
+    border: none;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--overlay-text);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.drop-item:hover {
+    background: var(--overlay-hover);
+}
+
+.drop-item.active,
+.drop-item.active:hover {
+    background: var(--overlay-on);
+    box-shadow: inset 0 0 0 1px var(--overlay-on-ring);
+    color: var(--overlay-on-text);
+}
+
+/* The line width: a line as thick as what it draws. What is written comes in sizes instead,
+   so for the text and number tools the same four are letters. */
+.stroke {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+}
+
+.drop-item .stroke {
+    width: 38px;
+}
+
+.stroke::before {
+    content: '';
+    width: 100%;
+    height: 2px;
+    border-radius: 5px;
+    background: currentColor;
+}
+
+.stroke.med::before { height: 4px; }
+.stroke.thick::before { height: 6px; }
+.stroke.max::before { height: 10px; }
+
+.for-writing,
+.sizes-writing .for-line {
+    display: none;
+}
+
+.sizes-writing .for-writing {
+    display: inline;
+}
+
+.sizes-writing .stroke::before {
+    content: 'A';
+    width: auto;
+    height: auto;
+    background: none;
+    font-family: var(--font-ui);
+    font-size: 11px;
+    font-weight: var(--fw-semibold);
+    line-height: 1;
+}
+
+.sizes-writing .stroke.med::before { font-size: 14px; }
+.sizes-writing .stroke.thick::before { font-size: 18px; }
+.sizes-writing .stroke.max::before { font-size: 24px; }
+
+/* The ink in use, readable without opening anything. */
+.ink-now {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px var(--overlay-ring);
+}
+
+/* ── Handles ───────────────────────────────────────────────────────────────── */
+
+/* Around the area that was selected, and around a mark that was picked up in the image
+   editor. Dots at the corners, grips on the sides: the shape says which way each one pulls.
+   --edge-* is where the middle of the frame's line runs, seen from each edge of its box. */
+.resize-handle {
+    position: absolute;
+    box-sizing: border-box;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--capture-line);
+    border-radius: 6px;
+    background: var(--capture-handle);
+    box-shadow: 0 0 0 1px var(--capture-halo), 0 1px 4px rgba(0, 0, 0, 0.45);
+    z-index: 30;
+}
+
+/* Easier to catch than it looks. */
+.resize-handle::after {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    bottom: -8px;
+    left: -8px;
+}
+
+.resize-handle.n,
+.resize-handle.s {
+    width: 24px;
+    height: 8px;
+    left: calc(50% - 12px);
+}
+
+.resize-handle.e,
+.resize-handle.w {
+    width: 8px;
+    height: 24px;
+    top: calc(50% - 12px);
+}
+
+.resize-handle.n { top: calc(var(--edge-top) - 4px); cursor: n-resize; }
+.resize-handle.s { bottom: calc(var(--edge-bottom) - 4px); cursor: s-resize; }
+.resize-handle.e { right: calc(var(--edge-right) - 4px); cursor: e-resize; }
+.resize-handle.w { left: calc(var(--edge-left) - 4px); cursor: w-resize; }
+.resize-handle.nw { top: calc(var(--edge-top) - 6px); left: calc(var(--edge-left) - 6px); cursor: nw-resize; }
+.resize-handle.ne { top: calc(var(--edge-top) - 6px); right: calc(var(--edge-right) - 6px); cursor: ne-resize; }
+.resize-handle.se { bottom: calc(var(--edge-bottom) - 6px); right: calc(var(--edge-right) - 6px); cursor: se-resize; }
+.resize-handle.sw { bottom: calc(var(--edge-bottom) - 6px); left: calc(var(--edge-left) - 6px); cursor: sw-resize; }
+
+/* What is small is not hidden behind its own handles. */
+.narrow .resize-handle.n,
+.narrow .resize-handle.s,
+.short .resize-handle.e,
+.short .resize-handle.w,
+.tiny .resize-handle.ne,
+.tiny .resize-handle.sw {
+    display: none;
+}
+
+/* ── Ink colours ───────────────────────────────────────────────────────────── */
+
+.color-dot {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    margin: 0 5px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    /* Black on the dark bar and white on the light one still have an edge. */
+    box-shadow: inset 0 0 0 1px var(--overlay-ring);
+    cursor: pointer;
+    transition: box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+/* The dots touch as targets, not as shapes. */
+.color-dot::after {
+    content: '';
+    position: absolute;
+    top: -6px;
+    right: -5px;
+    bottom: -6px;
+    left: -5px;
+}
+
+.color-dot:hover {
+    box-shadow: inset 0 0 0 1px var(--overlay-ring), 0 0 0 3px var(--overlay-active);
+}
+
+.color-dot.active {
+    box-shadow: inset 0 0 0 1px var(--overlay-ring), 0 0 0 2px var(--overlay-surface-solid),
+        0 0 0 4px var(--overlay-text);
+}

@@ -1,0 +1,301 @@
+/* The capture overlays, drawn once: the hint, the toolbar, the selection frame with its
+ * size label (the handles on it are in tools.css). The snipper, the recorder, the scrolling capture
+ * and the OCR picker are one tool in four windows, and used to carry four copies of this.
+ *
+ * Load AFTER tokens.css, select.css and tools.css (the buttons on the bar), BEFORE the
+ * window's own stylesheet: a window only says where its toolbar stands and what is
+ * particular to it.
+ *
+ * Two kinds of surfaces. The hint and the toolbar are ours, follow the theme, and use
+ * --overlay-*. The frame, the handles and the size label are drawn on the user's picture
+ * and use --capture-*, which do not. */
+
+body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: transparent;
+    font-family: var(--font-ui);
+    /* Sürükleyerek çalışan bir overlay'de metin seçimi ANLAMSIZ ama sessizce oluyor:
+       hızlı sürüklerken tarayıcı altındaki DOM'u seçiyor ve WKWebView bunu mavi,
+       sönümlenen bir vurguyla boyuyor. Kullanıcıya "ekranın diğer yerleri mavi olup
+       sönüyor" diye görünüyor.
+       `-webkit-` öneki ŞART: öndeksiz `user-select`i WebKit ancak Safari 17'de
+       tanıdı, bizim taban sürümümüz (macOS 12.3 / Safari 15) tanımıyor. */
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+/* Force crosshair during selection */
+body.selecting,
+body.selecting * {
+    cursor: url('cursor.svg') 15 15, crosshair !important;
+}
+
+/* ── Hint ──────────────────────────────────────────────────────────────────── */
+
+.instruction {
+    position: fixed;
+    top: 20px;
+    /* Centred with auto margins, not left: 50%, which would leave the text only half the
+       screen to lay out in and wrap it early. */
+    left: 0;
+    right: 0;
+    width: max-content;
+    max-width: min(680px, calc(100vw - 40px));
+    margin-inline: auto;
+    box-sizing: border-box;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-4) var(--sp-6);
+    border: 1px solid var(--overlay-border);
+    border-radius: 20px;
+    background: var(--overlay-surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: var(--overlay-shadow);
+    color: var(--overlay-text);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-medium);
+    line-height: 1.35;
+    /* Under the toolbars and over the selection box. */
+    z-index: 60;
+    /* A drag may start under the text. */
+    pointer-events: none;
+}
+
+/* Which tool this is. All four open from a shortcut and look alike until something is
+   drawn. A mask rather than an element: the pages rewrite the hint's text as they go. */
+.instruction::before {
+    content: '';
+    flex: none;
+    width: 18px;
+    height: 18px;
+    background: var(--accent-text);
+    -webkit-mask: var(--hint-icon) center / contain no-repeat;
+    mask: var(--hint-icon) center / contain no-repeat;
+}
+
+.instruction.warn {
+    color: var(--overlay-danger);
+}
+
+.instruction.warn::before {
+    background: currentColor;
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5 21.5 20h-19L12 3.5z'/%3E%3Cpath d='M12 10v4.5M12 17.4v.1'/%3E%3C/svg%3E");
+}
+
+/* The hint is only true until something is selected. */
+body.selecting .instruction,
+body.selected .instruction {
+    display: none;
+}
+
+/* The one part of the hint that takes the mouse (the snipper's "Tüm ekran"). */
+.instruction-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    width: auto;
+    height: 28px;
+    /* The pill's own padding frames the text; the button sits closer to its edge. */
+    margin: -2px calc(var(--sp-4) * -1 - 2px) -2px var(--sp-2);
+    padding: 0 var(--sp-4) 0 10px;
+    border: 1px solid var(--overlay-border);
+    border-radius: 14px;
+    background: var(--overlay-hover);
+    color: inherit;
+    font: inherit;
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background var(--dur-fast) var(--ease-standard),
+        border-color var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.instruction-btn svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    stroke: currentColor;
+    fill: none;
+}
+
+.instruction-btn:hover {
+    border-color: var(--accent-solid);
+    background: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.instruction-btn:active {
+    background: var(--accent-solid-hover);
+}
+
+.keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    padding: 0 5px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-xs);
+    background: var(--overlay-hover);
+    color: var(--overlay-text);
+    font-family: var(--font-ui);
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-medium);
+    line-height: 1;
+}
+
+.instruction-btn kbd {
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    opacity: 0.75;
+}
+
+/* ── Toolbar ───────────────────────────────────────────────────────────────── */
+
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    background: var(--overlay-surface);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    box-shadow: var(--overlay-shadow);
+    color: var(--overlay-text);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    z-index: 9999;
+    pointer-events: auto;
+    cursor: default;
+}
+
+.toolbar :focus-visible,
+.instruction :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ── Selection box ─────────────────────────────────────────────────────────── */
+
+/* The box itself is exactly the area that is taken; it has no border of its own. The frame
+   runs just OUTSIDE it, so what is inside the frame is what ends up in the picture. The
+   at-*, narrow, short, tiny and label-* classes come from shared/capture-ui.js. */
+.selection-box {
+    position: absolute;
+    box-sizing: border-box;
+    border: none;
+    background: transparent;
+    z-index: 20;
+    pointer-events: auto;
+    cursor: move;
+    /* Where the middle of the frame's line runs, seen from each edge of the box. */
+    --edge-top: calc(var(--capture-line-width) / -2);
+    --edge-right: calc(var(--capture-line-width) / -2);
+    --edge-bottom: calc(var(--capture-line-width) / -2);
+    --edge-left: calc(var(--capture-line-width) / -2);
+}
+
+.selection-box::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--capture-line-width) * -1);
+    right: calc(var(--capture-line-width) * -1);
+    bottom: calc(var(--capture-line-width) * -1);
+    left: calc(var(--capture-line-width) * -1);
+    border: var(--capture-line-width) solid var(--capture-line);
+    /* An outline, not a box-shadow: at 150 % a 1px shadow is a pixel and a half of blur. */
+    outline: var(--capture-halo-width) solid var(--capture-halo);
+    pointer-events: none;
+}
+
+/* At a screen edge there is no outside: that side of the frame comes in. */
+.selection-box.at-top::before { top: var(--capture-halo-width); }
+.selection-box.at-right::before { right: var(--capture-halo-width); }
+.selection-box.at-bottom::before { bottom: var(--capture-halo-width); }
+.selection-box.at-left::before { left: var(--capture-halo-width); }
+
+.selection-box.at-top { --edge-top: 8px; }
+.selection-box.at-right { --edge-right: 8px; }
+.selection-box.at-bottom { --edge-bottom: 8px; }
+.selection-box.at-left { --edge-left: 8px; }
+
+/* As large as the screen: it can't be moved, a drag narrows it down. */
+.selection-box.whole {
+    cursor: url('cursor.svg') 15 15, crosshair;
+}
+
+/* While the area is being drawn there is nothing to grab yet. */
+body.selecting .resize-handle {
+    opacity: 0;
+}
+
+.dimensions-label {
+    position: absolute;
+    left: calc(var(--capture-line-width) * -1);
+    bottom: calc(100% + 9px);
+    padding: 4px var(--sp-4);
+    border-radius: var(--r-sm);
+    background: var(--capture-tag);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28), 0 2px 8px rgba(0, 0, 0, 0.35);
+    color: var(--capture-tag-text);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* In line with the frame, except where that would be off the screen. */
+.selection-box.at-left .dimensions-label {
+    left: 0;
+}
+
+.selection-box.label-end .dimensions-label {
+    left: auto;
+    right: calc(var(--capture-line-width) * -1);
+}
+
+.selection-box.at-right.label-end .dimensions-label {
+    right: 0;
+}
+
+/* No room above the box: inside it, next to it when it is too small for that, or under it. */
+.selection-box.label-inside .dimensions-label {
+    bottom: auto;
+    top: 14px;
+    left: 14px;
+}
+
+.selection-box.label-beside .dimensions-label {
+    bottom: auto;
+    top: 0;
+    left: calc(100% + 12px);
+}
+
+.selection-box.label-beside.label-end .dimensions-label {
+    left: auto;
+    right: calc(100% + 12px);
+}
+
+.selection-box.label-below .dimensions-label {
+    bottom: auto;
+    top: calc(100% + 9px);
+}
+
+/* The toolbar is up there: the bottom corner instead. */
+.selection-box.label-low .dimensions-label {
+    top: auto;
+    bottom: 14px;
+}

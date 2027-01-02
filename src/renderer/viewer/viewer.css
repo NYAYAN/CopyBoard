@@ -1,0 +1,1408 @@
+/* Screenshot viewer. Palette, type, spacing, radius and motion come from
+   ../shared/tokens.css — this window used to carry a fourth private copy of the app's
+   colours, which is how its purple drifted from the main window's.
+ *
+ * What stays local is what genuinely has no app-wide meaning: the letterbox behind a
+ * picture, the outline that keeps a pale screenshot's edge visible, and the surface used
+ * by chrome that floats OVER arbitrary image content. */
+:root {
+    --panel: var(--bg-raised);
+    /* Letterbox while drawing: a shade away from the panel so the image pops, not a
+       hard black — in the light theme that read as the screen suddenly going dark. */
+    --stage-dim: #0f0f11;
+    --image-edge: none;
+    --pos-chip-bg: var(--accent-soft);
+    --pos-chip-text: var(--accent-text);
+    /* Floating chrome that sits OVER the image (nav arrows, crop bar): the capture
+       overlays' surface, not the panel — it has to read against any screenshot. */
+    --float-bg: var(--overlay-surface);
+    --float-bg-hover: var(--overlay-surface-solid);
+    --float-text: var(--overlay-text);
+}
+
+:root[data-theme="light"] {
+    --stage-dim: #d7d7de;
+    /* A pale screenshot on a pale stage has no visible edge — outline it so you can
+       always tell where the image ends. Costs nothing on dark, where the near-black
+       surround already does the framing. */
+    --image-edge: 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none; /* WKWebView öneksizi tanımıyor: çizerken düğme yazıları seçiliyordu */
+}
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    /* The tools stand beside everything that is under the title row; while comparing they are
+       gone, and their column with them. */
+    display: grid;
+    grid-template:
+        "title title" 44px
+        "rail stage" minmax(0, 1fr)
+        "rail compare" auto
+        "rail foot" 64px / auto minmax(0, 1fr);
+    overflow: hidden;
+    /* Maximizing hands a frameless window its resize border as OVERHANG: the window rect
+       runs past the work area on every side, which puts the toolbar's top row, the close
+       button's right edge and the filmstrip's bottom row off screen — the last one behind
+       the taskbar. The main process measures the overhang and sends it (viewer-window-state).
+       Zero in every other state, so nothing is paid for when the window is not maximized. */
+    padding: var(--inset-top, 0px) var(--inset-right, 0px) var(--inset-bottom, 0px) var(--inset-left, 0px);
+}
+
+/* Title row doubles as the drag region for the frameless window. WebKit does not know
+   app-region: for the Mac the same is said in the HTML, with data-tauri-drag-region. */
+.toolbar {
+    grid-area: title;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 8px 0 var(--sp-5);
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--border-subtle);
+    -webkit-app-region: drag;
+}
+
+.title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-width: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+/* Dimensions / weight / position read as values, so they get a chip each. */
+.ti-chip {
+    flex: 0 0 auto;
+    padding: 3px 7px;
+    border-radius: var(--r-sm);
+    background: var(--surface-active);
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.ti-dim {
+    font-weight: var(--fw-semibold);
+}
+
+.ti-pos {
+    background: var(--pos-chip-bg);
+    color: var(--pos-chip-text);
+}
+
+.ti-time {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.toolbar-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    -webkit-app-region: no-drag;
+}
+
+/* A row of a dozen buttons: they get a surface when the pointer is on them. At rest only
+   Copy has one — it is what the window is opened for. */
+.tb-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    flex: none;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    font-family: inherit;
+    white-space: nowrap;
+    padding: 0 9px;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard),
+        color var(--dur-fast) var(--ease-standard);
+}
+
+.tb-btn:hover {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+.tb-btn:focus-visible,
+.cmp-drop:focus-visible,
+.mark-drop:focus-visible,
+.pick-no:focus-visible,
+.nav-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.tb-btn.close:hover,
+.tb-btn.danger,
+.tb-btn.danger:hover {
+    /* The solid danger token, not --danger: white on the text-tuned red measures 3.4:1,
+       under the 4.5:1 that a label this small needs. */
+    background: var(--danger-solid);
+    /* On red, always white: inheriting the theme text colour put dark grey on the
+       danger button in light mode. */
+    color: #fff;
+}
+
+/* The one dangerous button outside the menu is the answer to "delete it?". */
+.tb-btn.danger:hover {
+    background: var(--danger-solid-hover);
+}
+
+/* Cropping is on: tinted like a drawing tool in hand. */
+.tb-btn.active,
+.tb-btn.active:hover {
+    background: var(--overlay-on);
+    box-shadow: inset 0 0 0 1px var(--overlay-on-ring);
+    color: var(--overlay-on-text);
+}
+
+.tb-btn.primary {
+    margin: 0 var(--sp-1);
+    padding: 0 var(--sp-5) 0 10px;
+    background: var(--accent-solid);
+    /* On the accent, not on the surface: the label must not inherit the theme text
+       colour, which is dark in light mode and unreadable on purple. */
+    color: var(--text-on-accent);
+}
+
+/* Hover DEEPENS the accent rather than lightening it: white labels on a lighter purple
+   drop to 3.7:1. */
+.tb-btn.primary:hover {
+    background: var(--accent-solid-hover);
+    color: var(--text-on-accent);
+}
+
+.tb-btn svg,
+.drop-item svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+}
+
+/* A file is as good an end as the clipboard, just a rarer one. */
+.tb-btn.save {
+    color: var(--text-primary);
+}
+
+/* Between what is done to the picture and what is taken away from it. */
+.tb-line {
+    flex: none;
+    width: 1px;
+    height: 16px;
+    margin: 0 var(--sp-3);
+    background: var(--border-default);
+}
+
+/* "…": its panel (../shared/tools.css) hangs from the button's right edge, the window's side. */
+.tb-btn.more {
+    width: 30px;
+    padding: 0;
+}
+
+.tb-btn.more.open {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+.menu.drop-panel {
+    left: auto;
+    right: 0;
+    top: calc(100% + 6px);
+    min-width: 200px;
+    /* The window can be made lower than the menu is. */
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
+    transform: translateY(-4px);
+}
+
+.menu.drop-panel.open {
+    transform: none;
+}
+
+.menu .drop-item {
+    flex: none;
+    gap: var(--sp-4);
+    height: 32px;
+}
+
+.menu .drop-item:disabled {
+    opacity: 0.4;
+    background: none;
+    cursor: default;
+}
+
+.menu .danger {
+    color: var(--danger);
+}
+
+.menu .danger:hover {
+    background: var(--danger-solid);
+    color: #fff;
+}
+
+.drop-rule {
+    flex: none;
+    height: 1px;
+    margin: var(--sp-1) var(--sp-3);
+    background: var(--overlay-border);
+}
+
+/* −, readout, + read as one control, so they share a single pill and lose their inner
+   corners rather than sitting as three separate buttons. */
+.tb-zoom,
+.cmp-seg {
+    display: flex;
+    flex: none;
+    gap: 1px;
+    border-radius: var(--r-md);
+    overflow: hidden;
+    background: var(--surface-active);
+}
+
+.tb-zoom .tb-btn,
+.cmp-seg .tb-btn {
+    border-radius: 0;
+    color: var(--text-primary);
+}
+
+.tb-zoom .tb-btn:focus-visible,
+.cmp-seg .tb-btn:focus-visible {
+    outline-offset: -2px;
+}
+
+.tb-btn.zoom-step {
+    padding: 0 7px;
+}
+
+/* Minimize / maximize: icon-only, tighter than the labelled buttons, reading as one group
+   with the close button at the end of the row. */
+.tb-btn.win,
+.tb-btn.close {
+    width: 30px;
+    padding: 0;
+}
+
+/* The frame's own buttons, set apart from the picture's. */
+#min-btn {
+    position: relative;
+    margin-left: 11px;
+}
+
+#min-btn::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: -6px;
+    width: 1px;
+    background: var(--border-default);
+}
+
+/* One button, two glyphs — the state comes from the main process (a window can also be
+   maximized by a double click on the drag region or by a snap gesture, so the button can
+   never be the one keeping score). */
+.ic-restore {
+    display: none;
+}
+
+body.maximized .ic-max {
+    display: none;
+}
+
+body.maximized .ic-restore {
+    display: block;
+}
+
+/* Nothing of the picture's is left next to them while comparing. */
+body.comparing #min-btn::before {
+    display: none;
+}
+
+.tb-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.tb-btn:disabled:hover {
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+/* The zoom readout changes on every wheel notch, so the digits are fixed-width and the
+   label has a floor: a button that resizes under the cursor is a button you misclick. */
+.tb-btn.zoom {
+    padding-right: 8px;
+}
+
+.tb-btn.zoom span {
+    min-width: 34px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Fit in the grid is a different percentage in every pane, so the readout prints the word
+   instead of a number there (see updateZoomLabel). The floor is widened to hold both, so
+   the button does not resize under the cursor while comparing. */
+body.cmp-showing .tb-btn.zoom span {
+    min-width: 46px;
+}
+
+/* Lit while the zoom is manual, so the fit percentage doesn't look like a mode. */
+.tb-btn.zoom.on {
+    background: var(--pos-chip-bg);
+    color: var(--pos-chip-text);
+}
+
+.tb-btn.zoom.on:hover {
+    background: var(--overlay-on);
+}
+
+/* ── The tools ─────────────────────────────────────────────────────────────── */
+
+/* Docked to the left edge, as wide as its buttons: one column, or two in a window that is too
+   low for one. windows/viewer.rs opens the window wider by the larger of the two (CHROME_W),
+   so the picture loses nothing to it. */
+.rail {
+    grid-area: rail;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    padding: var(--sp-4) 7px var(--sp-4) var(--sp-4);
+    background: var(--bg-raised);
+    border-right: 1px solid var(--border-subtle);
+    /* The ring around the ink in use is cut out with the rail's own colour. */
+    --overlay-surface-solid: var(--bg-raised);
+}
+
+.rail-group {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--tool-size);
+    gap: var(--sp-1);
+}
+
+/* The line before each group stands in the middle of the gap. */
+.rail-group:not(:first-child)::before {
+    content: '';
+    position: absolute;
+    top: -7px;
+    right: 6px;
+    left: 6px;
+    height: 1px;
+    background: var(--border-default);
+}
+
+/* What opens does so beside the rail, so the button says it with a corner, not a chevron. */
+.rail .bar-btn.drop {
+    position: relative;
+    width: var(--tool-size);
+}
+
+.rail .bar-btn.drop::after {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    width: 0;
+    height: 0;
+    margin: 0;
+    border: 2.5px solid;
+    border-color: transparent currentColor currentColor transparent;
+    background: none;
+    -webkit-mask: none;
+    mask: none;
+}
+
+.rail .drop-panel {
+    top: -3px;
+    left: calc(100% + 14px);
+    transform: translateX(-4px);
+}
+
+/* No room further down: it ends level with its button instead. */
+.rail .drop-panel.up {
+    top: auto;
+    bottom: -3px;
+}
+
+.rail .drop-panel.open {
+    transform: none;
+}
+
+@media (max-height: 555px) {
+    .rail-group {
+        grid-template-columns: repeat(2, var(--tool-size));
+    }
+
+    /* Beside the rail, not over the button next to it. */
+    .rail .drop-box {
+        position: static;
+    }
+}
+
+/* ── What is drawn ─────────────────────────────────────────────────────────── */
+
+/* How many there are, on the button that lists them. */
+.marks-count {
+    position: absolute;
+    top: -2px;
+    right: -3px;
+    box-sizing: border-box;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent-solid);
+    box-shadow: 0 0 0 1.5px var(--bg-raised);
+    color: var(--text-on-accent);
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-semibold);
+    font-variant-numeric: tabular-nums;
+    line-height: 15px;
+}
+
+.marks-count:empty {
+    display: none;
+}
+
+/* Hangs from the top of the rail, so it always has room further down; a longer list scrolls. */
+.rail .marks.drop-panel {
+    top: -3px;
+    bottom: auto;
+    width: 224px;
+    max-height: min(410px, calc(100vh - 100px));
+    overflow-y: auto;
+}
+
+.mark-row {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    padding-right: 3px;
+}
+
+.mark-row .drop-item {
+    flex: 1;
+    gap: 10px;
+    min-width: 0;
+    height: 38px;
+    padding: 0 10px 0 4px;
+}
+
+.mark-row canvas {
+    flex: none;
+    width: 44px;
+    height: 30px;
+    border-radius: 5px;
+    box-shadow: 0 0 0 1px var(--overlay-border);
+}
+
+/* What was written is its own name, however long. */
+.mark-name {
+    overflow: hidden;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+}
+
+.marks-none {
+    padding: var(--sp-4) 10px;
+    color: var(--overlay-text-dim);
+    font-size: var(--fs-sm);
+    line-height: 1.4;
+}
+
+/* ── Inks ──────────────────────────────────────────────────────────────────── */
+
+/* Where there is room they lie open on the rail, a little closer together when it is only just
+   enough; in a lower window they are a panel like any other (../shared/tools.css). */
+@media (min-height: 692px) {
+    #ink-btn {
+        display: none;
+    }
+
+    .rail .inks.drop-panel {
+        position: static;
+        flex-direction: column;
+        padding: 0;
+        border: none;
+        background: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        box-shadow: none;
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transform: none;
+    }
+
+    .rail .swatch {
+        width: 18px;
+        height: 18px;
+        margin: 3px 7px;
+    }
+
+    .rail .swatch::after,
+    .rail .swatch input {
+        top: -3px;
+        right: -7px;
+        bottom: -3px;
+        left: -7px;
+    }
+
+    .rail .swatch input {
+        width: 32px;
+        height: 24px;
+    }
+}
+
+@media (min-height: 692px) and (max-height: 715px) {
+    .rail .swatch {
+        width: 16px;
+        height: 16px;
+        margin: 2px 8px 3px;
+    }
+}
+
+/* Custom colour: the native picker sits invisibly over a rainbow dot. */
+.swatch.custom {
+    background: conic-gradient(#ff3b30, #ffd60a, #32d74b, #0a84ff, #bf5af2, #ff3b30);
+}
+
+.swatch input {
+    position: absolute;
+    top: -6px;
+    right: -5px;
+    bottom: -6px;
+    left: -5px;
+    z-index: 1;
+    width: calc(100% + 10px);
+    height: calc(100% + 12px);
+    padding: 0;
+    border: none;
+    opacity: 0;
+    cursor: pointer;
+}
+
+/* ── The row under the picture: the gallery strip, and the zoom ────────────── */
+
+/* Its height is part of CHROME_H in windows/viewer.rs, which makes the window fit the
+   picture. */
+.foot {
+    grid-area: foot;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-5);
+    min-width: 0;
+    padding: 0 10px;
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* Cropping and picking a colour are done on the picture that is on screen: the strip, which
+   leads to another one, makes room for a word on what to do there. */
+.errand {
+    flex: 1 1 auto;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-5);
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+}
+
+body[data-mode="crop"] .errand,
+body[data-mode="color"] .errand {
+    display: flex;
+}
+
+body[data-mode="crop"] .strip,
+body[data-mode="color"] .strip,
+body[data-mode="crop"] .for-color,
+body[data-mode="color"] .for-crop {
+    display: none;
+}
+
+.cmpbar {
+    grid-area: compare;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-3) 10px;
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.cmpbar[hidden] {
+    display: none;
+}
+
+/* The padding is the picture's breathing room — without it a fitted screenshot runs
+   flush into the window edge and reads as clipped rather than framed. The window is
+   opened that much larger for it (STAGE_PAD in screenshot-handlers.js), so the gutter
+   costs the image nothing at 1:1. viewer.js reads this value back off the element
+   instead of repeating the number. */
+.stage[hidden] {
+    display: none;
+}
+
+.stage {
+    grid-area: stage;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px;
+}
+
+.stage img {
+    box-shadow: var(--image-edge);
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    -webkit-user-drag: none;
+}
+
+/* The image is larger than the window: click zooms to actual size (scrollable). */
+.stage.zoomable img {
+    cursor: zoom-in;
+}
+
+/* Stays a flex container while zoomed. Dropping to `display: block` here top-left
+   aligned the image the instant zoom left fit mode, which reads as the picture jumping
+   to the ceiling — worst in a tall window, where there is the most slack to lose.
+   The centering comes from auto margins on the image instead of the container's
+   centering keywords: auto margins collapse to zero once the image overflows, so its
+   top-left corner stays reachable by scrolling, whereas `justify-content: center`
+   would centre the overflow and put that corner outside the scrollable area. Auto
+   margins beat align-items on their own, but not justify-content, so that one is
+   turned off explicitly. */
+.stage.zoomed {
+    overflow: auto;
+    justify-content: flex-start;
+}
+
+.stage.zoomed img {
+    max-width: none;
+    max-height: none;
+    /* width comes from viewer.js as a pixel value — height follows the aspect. */
+    height: auto;
+    flex: none; /* keep that width: a flex item would otherwise shrink back to fitting */
+    margin: auto;
+    cursor: zoom-out;
+}
+
+/* Zoomed out past fit: the next click enlarges. */
+.stage.zoomed.shrunk img {
+    cursor: zoom-in;
+}
+
+/* The annotation layer is parked exactly on top of the rendered image (viewer.js
+   keeps its box in sync) and is click-through unless there is a tool in hand. */
+#viewer-canvas {
+    position: absolute;
+    pointer-events: none;
+}
+
+/* Draw mode frames the drawable area, so there's no guessing where the pen bites:
+   the letterbox around the image drops to near-black, and the image edge gets the
+   selection frame of the capture overlays. */
+.stage.drawing {
+    background: var(--stage-dim);
+}
+
+.stage.drawing #viewer-canvas {
+    pointer-events: auto;
+    cursor: crosshair;
+    touch-action: none; /* a finger draws too, instead of scrolling */
+}
+
+/* Nothing in hand, and over a mark that can be picked up. */
+.stage.over #viewer-canvas {
+    pointer-events: auto;
+    cursor: move;
+    touch-action: none;
+}
+
+/* The mark in hand, and what it can be resized by. Elements, not part of the canvas: they keep
+   their size whatever the zoom. This covers the picture and the gutter around it, so that the
+   handles of what is drawn at its very edge are there to take as well; what runs further out
+   is cut off. Sized with the canvas by viewer.js. */
+.pick {
+    position: absolute;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.pick[hidden] {
+    display: none;
+}
+
+.pick-frame {
+    position: absolute;
+    --edge-top: 0px;
+    --edge-right: 0px;
+    --edge-bottom: 0px;
+    --edge-left: 0px;
+}
+
+/* Dashed, so it is not taken for something drawn, and in the two tones of every frame. */
+.pick-frame::before,
+.pick-frame::after {
+    content: '';
+    position: absolute;
+    top: -1.5px;
+    right: -1.5px;
+    bottom: -1.5px;
+    left: -1.5px;
+    border: 3px solid var(--capture-halo);
+}
+
+.pick-frame::after {
+    top: -0.75px;
+    right: -0.75px;
+    bottom: -0.75px;
+    left: -0.75px;
+    border: 1.5px dashed var(--capture-line);
+}
+
+.pick .resize-handle {
+    pointer-events: auto;
+    touch-action: none;
+}
+
+/* An end of an arrow: placed by viewer.js, where that end is. */
+.pick .end {
+    margin: -6px 0 0 -6px;
+    cursor: crosshair;
+}
+
+.pick-frame:not([data-handles="ends"]) .end,
+.pick-frame[data-handles="ends"] .resize-handle:not(.end),
+.pick-frame[data-handles="corners"] .resize-handle:is(.n, .e, .s, .w),
+.pick-frame[data-handles="across"] .resize-handle:not(.e, .w),
+.pick-frame[data-handles="down"] .resize-handle:not(.n, .s),
+.pick-frame[data-handles="none"] .resize-handle {
+    display: none;
+}
+
+/* A straight line has one at each end, however thin it is. */
+.pick-frame[data-handles="across"] .resize-handle:is(.e, .w),
+.pick-frame[data-handles="down"] .resize-handle:is(.n, .s) {
+    display: block;
+}
+
+/* Marker only — sized/placed with the canvas by viewer.js, never hit-tested, never
+   part of what gets copied. Drawn INWARD: anything outside the box is clipped on whichever
+   axis the fitted image runs flush with the stage. Two tones, so one of them shows on any
+   screenshot. */
+.draw-frame {
+    position: absolute;
+    pointer-events: none;
+    z-index: 4;
+    box-shadow: inset 0 0 0 2px var(--capture-line), inset 0 0 0 3px var(--capture-halo);
+}
+
+/* With a region chosen there is one frame to look at, and it is that one. */
+.draw-frame[hidden],
+.stage.cropped .draw-frame {
+    display: none;
+}
+
+/* Action bar for the crop selection, parked under it by viewer.js. */
+.crop-bar {
+    position: absolute;
+    z-index: 6;
+    display: flex;
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+    background: var(--overlay-surface);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--overlay-shadow);
+}
+
+.crop-bar[hidden] {
+    display: none;
+}
+
+#crop-cancel {
+    padding-left: var(--sp-5);
+}
+
+/* The colour under the pointer, next to it. */
+.color-tag {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 7px 10px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-md);
+    background: var(--overlay-surface);
+    box-shadow: var(--overlay-shadow);
+    color: var(--overlay-text);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: var(--fw-semibold);
+    pointer-events: none;
+}
+
+.color-tag[hidden] {
+    display: none;
+}
+
+/* Live text entry: sized, coloured and placed to match what the canvas will render, with
+   nothing behind it — a tinted box made red text on it unreadable. */
+.text-wrap {
+    position: absolute;
+    z-index: 5;
+}
+
+.text-wrap[hidden] {
+    display: none;
+}
+
+.text-wrap textarea {
+    display: block;
+    min-width: 60px;
+    padding: 1px 4px;
+    /* Back by the padding, so the first letter stands where the picture was clicked;
+       upwards the same is done by styleTextBox. */
+    margin: 0 0 0 -4px;
+    background: transparent;
+    border: none;
+    border-radius: var(--r-xs);
+    outline: 1px solid var(--capture-line);
+    box-shadow: 0 0 0 2px var(--capture-halo), 0 0 0 3px rgba(0, 0, 0, 0.25);
+    resize: none;
+    overflow: hidden;
+    white-space: pre;
+    line-height: 1.25;
+    /* The stack viewer.js draws with (FONT_STACK). */
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: text;
+    -webkit-user-select: text; /* yoksa WKWebView'da yazı yazılamıyor */
+}
+
+.text-wrap textarea::placeholder {
+    /* The ink itself, so it shows on whatever the ink shows on. */
+    color: currentColor;
+    opacity: 0.6;
+}
+
+/* ←/→ overlay arrows: visible while the mouse is in the window, hidden at the
+   ends of the gallery (disabled). They share the stage's cell rather than sit in the stage,
+   so the zoomed stage scroll can't move them. */
+.nav-btn {
+    grid-area: stage;
+    align-self: center;
+    position: relative;
+    margin: 0 10px;
+    width: 36px;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    background: var(--float-bg);
+    color: var(--float-text);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+
+.nav-btn.prev {
+    justify-self: start;
+}
+
+.nav-btn.next {
+    justify-self: end;
+}
+
+body:hover .nav-btn:not(:disabled),
+.nav-btn:focus-visible {
+    opacity: 1;
+}
+
+.nav-btn:not(:disabled):hover {
+    background: var(--float-bg-hover);
+}
+
+.nav-btn:disabled {
+    opacity: 0 !important;
+    cursor: default;
+    pointer-events: none;
+}
+
+.nav-btn svg {
+    width: 20px;
+    height: 20px;
+}
+
+/* Filmstrip: click a thumbnail to jump to it. */
+.strip {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-width: 0;
+    height: 100%;
+    /* The ring around the picture on screen, while comparing, is drawn outside it. */
+    padding: 0 3px;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.strip::-webkit-scrollbar {
+    height: 6px;
+}
+
+.strip::-webkit-scrollbar-thumb {
+    background: rgba(var(--fg-rgb), 0.18);
+    border-radius: var(--r-xs);
+}
+
+.strip-item {
+    position: relative;
+    flex: 0 0 auto;
+    height: 46px;
+    /* As wide as the picture with its 2px border. Said out loud because WebKit on macOS 15
+       leaves the box as narrow as it was before the picture came, and the next one lies on
+       top of it. --ratio comes with the picture (viewer.js). */
+    width: calc((46px - 4px) * var(--ratio) + 4px);
+    cursor: pointer;
+}
+
+.strip-item img {
+    display: block;
+    height: 100%;
+    border-radius: var(--r-sm);
+    border: 2px solid transparent;
+    opacity: 0.55;
+    transition: opacity var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+    -webkit-user-drag: none;
+}
+
+.strip-item:hover img {
+    opacity: 0.85;
+}
+
+.strip-item.active img {
+    opacity: 1;
+}
+
+/* Outside a pick, "on screen now" is the only thing a thumbnail can be, so it takes the
+   accent. While picking, the accent already means "in the comparison" — the picture on
+   screen is ringed instead, in the strip's own gutter, so a thumbnail can carry both marks
+   at once without either one hiding the other. */
+.strip:not(.picking) .strip-item.active img {
+    border-color: var(--accent);
+}
+
+.strip.picking .strip-item.active {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 1px;
+    border-radius: var(--r-sm);
+}
+
+/* ── Compare mode ─────────────────────────────────────────────────────────────
+   Two states, and they want opposite things from the toolbar.
+   PICKING still has one picture on the stage: it is how you decide what goes into the
+   comparison, so paging, the ‹ › arrows and the chips that describe the picture all stay.
+   What leaves are the editing actions — a pick is not the moment to draw on, reveal or
+   delete a shot, and they would crowd out the one button that matters there. */
+body.comparing .tb-single,
+/* SHOWING has a grid: no current shot for the arrows to move, and the chips (dimensions,
+   weight, "1 / 10") would read as a caption for all of it. */
+body.cmp-showing .nav-btn,
+body.cmp-showing .title {
+    display: none;
+}
+
+/* With the chips gone, space-between has one child left to place and puts it at the START:
+   the buttons — the window controls included — slid to the left edge of the window. They
+   live in the top-right corner in every other state, and a maximize button that moves when
+   the mode changes is a maximize button you hunt for. */
+body.cmp-showing .toolbar {
+    justify-content: flex-end;
+}
+
+/* While picking, the strip does double duty: a click SHOWS a picture on the stage, the
+   badge puts it in the comparison. So the ones that are not in it only recede to the
+   strip's own resting opacity — they are still things to go and look at, not rejects. */
+.strip.picking .strip-item.picked img {
+    opacity: 1;
+    border-color: var(--accent);
+}
+
+/* The badge is the pick control AND the position readout: a + on everything that is out,
+   the grid position on everything that is in. One control in one place, so adding and
+   reordering read as the same thing seen twice. */
+.pick-no {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 16px;
+    height: 16px;
+    display: none;
+    place-items: center;
+    padding: 0 3px;
+    border: none;
+    border-radius: 8px;
+    background: var(--float-bg);
+    color: var(--float-text);
+    font-family: inherit;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-semibold);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px var(--overlay-border), 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.strip.picking .pick-no {
+    display: grid;
+}
+
+.strip-item.picked .pick-no,
+.pick-no:hover {
+    background: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.cmp-hint {
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cmp-spacer {
+    flex: 1 1 auto;
+}
+
+/* Each half of the bar belongs to one state: add + start while picking, the layout picker
+   once the grid is up. */
+body.cmp-showing .cmp-go,
+body.cmp-showing .cmp-add,
+body:not(.cmp-showing) .cmp-seg {
+    display: none;
+}
+
+/* The picture is already in: the button removes now, so it stops looking like an
+   invitation and starts looking like the state it reports. */
+.cmp-add.on,
+.cmp-add.on:hover {
+    background: var(--overlay-on);
+    color: var(--overlay-on-text);
+}
+
+.cmp-go:not(:disabled) {
+    background: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.cmp-go:not(:disabled):hover {
+    background: var(--accent-solid-hover);
+    color: var(--text-on-accent);
+}
+
+/* The row height comes from viewer.js as --cmp-pane-h. A percentage cannot do it: a
+   percentage row measures against the content box and the padding is then added on top,
+   which leaves a permanent scrollbar around a grid that actually fits. */
+.cmp-grid[hidden] {
+    display: none;
+}
+
+.cmp-grid {
+    grid-area: stage;
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    overflow: auto;
+    align-content: start;
+}
+
+.cmp-grid.pair,
+.cmp-grid.quad {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: var(--cmp-pane-h, 50%);
+}
+
+/* Yatay: one row, all of them, scrolled sideways — with a floor per pane, so a dozen
+   shots do not collapse into a dozen slivers. */
+.cmp-grid.row {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(300px, 1fr);
+    grid-template-rows: var(--cmp-pane-h, 100%);
+}
+
+.cmp-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-raised);
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-md);
+    overflow: hidden;
+}
+
+.cmp-pane.dragging {
+    opacity: 0.45;
+    border-color: var(--accent);
+}
+
+/* The header is the drag handle — all of it, not a 12px grip nobody hits. */
+.cmp-head {
+    flex: 0 0 28px;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 0 4px 0 6px;
+    background: var(--surface-hover);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    cursor: grab;
+    touch-action: none;
+}
+
+.cmp-pane.dragging .cmp-head {
+    cursor: grabbing;
+}
+
+.cmp-grip {
+    flex: 0 0 auto;
+    display: flex;
+    opacity: 0.55;
+}
+
+.cmp-grip svg {
+    width: 12px;
+    height: 12px;
+}
+
+.cmp-no {
+    flex: 0 0 auto;
+    min-width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+    padding: 0 3px;
+    border-radius: var(--r-xs);
+    background: var(--pos-chip-bg);
+    color: var(--pos-chip-text);
+    font-variant-numeric: tabular-nums;
+}
+
+.cmp-dim {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cmp-drop,
+.mark-drop {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.cmp-drop:hover,
+.mark-drop:hover {
+    background: var(--danger-solid);
+    color: #fff;
+}
+
+.cmp-drop svg,
+.mark-drop svg {
+    width: 12px;
+    height: 12px;
+}
+
+.cmp-shot {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    background: var(--bg-base);
+}
+
+.cmp-shot img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    box-shadow: var(--image-edge);
+    -webkit-user-drag: none;
+}
+
+/* Zoomed: the picture is laid out at a pixel width and the pane scrolls around it — the
+   same arrangement (and the same reasoning) as .stage.zoomed, down to the auto margins.
+   They centre a picture smaller than the pane but collapse to zero once it overflows, so
+   its top-left corner stays reachable by scrolling; justify-content would centre the
+   overflow instead and push that corner out of reach. */
+.cmp-shot.zoomed {
+    overflow: auto;
+    justify-content: flex-start;
+}
+
+.cmp-shot.zoomed img {
+    max-width: none;
+    max-height: none;
+    height: auto;
+    flex: none;
+    margin: auto;
+}
+
+/* A click on a picture toggles fit ↔ 1:1, so the cursor has to say which way it will go.
+   .zoomed comes after .zoomable on purpose: equal specificity, later wins. */
+.cmp-shot.zoomable img {
+    cursor: zoom-in;
+}
+
+.cmp-shot.zoomed img {
+    cursor: zoom-out;
+}
+
+.cmp-shot.zoomed.shrunk img {
+    cursor: zoom-in;
+}
+
+
+/* ── "Delete it?" ─────────────────────────────────────────────────────────── */
+
+.ask {
+    width: 320px;
+    max-width: calc(100vw - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--r-lg);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-lg);
+    color: var(--text-primary);
+}
+
+.ask::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.ask h2 {
+    font-size: 14px;
+    font-weight: var(--fw-semibold);
+}
+
+.ask p {
+    margin-top: var(--sp-3);
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+}
+
+.ask-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sp-3);
+    margin-top: 18px;
+}
+
+.ask-actions .tb-btn {
+    height: 30px;
+    padding: 0 14px;
+}
+
+#ask-cancel {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+/* ── Narrow windows ───────────────────────────────────────────────────────────
+   A tall scroll capture makes the viewer narrow (it is sized to the image). The softest goes
+   first: the time, then words, and no button ever. Copy keeps its word: it is what the window
+   is opened for. Each step is where the longest title row, in Turkish and while cropping,
+   stops fitting. */
+@media (max-width: 830px) {
+    .ti-time {
+        display: none;
+    }
+}
+
+@media (max-width: 750px) {
+    .tb-btn.task {
+        width: 30px;
+        padding: 0;
+    }
+
+    .tb-btn.task span {
+        display: none;
+    }
+}
+
+@media (max-width: 660px) {
+    .tb-btn.save {
+        width: 30px;
+        padding: 0;
+    }
+
+    .tb-btn.save span {
+        display: none;
+    }
+
+    .tb-line {
+        margin: 0 var(--sp-2);
+    }
+}
+
+@media (max-width: 610px) {
+    .ti-chip:not(.ti-dim),
+    /* Zooming is ctrl+wheel and the keys as well. */
+    body[data-mode="crop"] .tb-zoom,
+    body[data-mode="color"] .tb-zoom {
+        display: none;
+    }
+}

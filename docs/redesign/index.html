@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CopyBoard tasarım önizlemesi</title>
+    <!-- Açmak için, depo kökünde: node docs/redesign/serve.mjs  →  http://localhost:4178
+         Kareler resim değil: uygulamanın kendi sayfaları, sahte veriyle açılmış. -->
+    <link rel="stylesheet" href="kit/gallery.css">
+</head>
+
+<body>
+    <div id="offline" class="offline" hidden>
+        <h1>Önizleme sunucuyla açılıyor</h1>
+        <p>Bu dosya tek başına çalışmaz. Depo klasöründe şunu çalıştır, sonra <b>http://localhost:4178</b> adresini aç:</p>
+        <pre>node docs/redesign/serve.mjs</pre>
+    </div>
+
+    <header class="top">
+        <h1>CopyBoard tasarım önizlemesi <small>Rust sürümü, 3.3.1’in üstüne</small></h1>
+        <form id="switches" class="switches"></form>
+    </header>
+
+    <div class="columns">
+        <nav id="nav" aria-label="Bölümler"></nav>
+        <main id="content"></main>
+    </div>
+
+    <dialog id="stage" class="stage">
+        <header>
+            <h2 id="stage-title"></h2>
+            <form id="stage-version" class="switches"></form>
+            <button type="button" class="plain" id="stage-again">Baştan al</button>
+            <button type="button" class="plain" id="stage-prev" aria-label="Önceki durum">‹</button>
+            <button type="button" class="plain" id="stage-next" aria-label="Sonraki durum">›</button>
+            <button type="button" class="plain" id="stage-close">Kapat</button>
+        </header>
+        <div id="stage-body" class="stage-body"></div>
+        <p id="stage-note" class="stage-note" role="status"></p>
+    </dialog>
+
+    <script src="kit/paint.js"></script>
+    <script src="kit/scenes.js"></script>
+    <script src="kit/frame.js"></script>
+    <script src="kit/gallery.js"></script>
+</body>
+
+</html>

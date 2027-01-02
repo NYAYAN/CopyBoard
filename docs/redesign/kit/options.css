@@ -1,0 +1,161 @@
+/* Karar bekleyen seçenekler. Uygulamanın kendisinde yalnız önerilen hâl var; burası ötekilerin
+   nasıl duracağını göstermek için ve yalnız önizlemede yükleniyor (api.js). Biri seçilince
+   shared/capture.css ile snipper.css'e işlenir, bu dosya da gider. */
+
+/* ── Seçim çerçevesi ───────────────────────────────────────────────────────── */
+
+:root[data-opt-frame="white"] {
+    --capture-line: #ffffff;
+    --capture-halo: rgba(0, 0, 0, 0.72);
+    --capture-tag: #18181b;
+}
+
+/* İnce çizgi, köşelerde kalın açı. */
+:root[data-opt-frame="corners"] {
+    --capture-line-width: 1px;
+    --corner: 4px;
+}
+
+:root[data-opt-frame="corners"][data-opt-line="1"] { --corner: 3px; }
+:root[data-opt-frame="corners"][data-opt-line="3"] { --corner: 5px; }
+
+:root[data-opt-frame="corners"] .resize-handle {
+    width: 22px;
+    height: 22px;
+    border: 0 solid var(--capture-line);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    filter: drop-shadow(1px 0 0 var(--capture-halo)) drop-shadow(-1px 0 0 var(--capture-halo))
+        drop-shadow(0 1px 0 var(--capture-halo)) drop-shadow(0 -1px 0 var(--capture-halo));
+}
+
+:root[data-opt-frame="corners"] .resize-handle.nw { border-width: var(--corner) 0 0 var(--corner); }
+:root[data-opt-frame="corners"] .resize-handle.ne { border-width: var(--corner) var(--corner) 0 0; }
+:root[data-opt-frame="corners"] .resize-handle.se { border-width: 0 var(--corner) var(--corner) 0; }
+:root[data-opt-frame="corners"] .resize-handle.sw { border-width: 0 0 var(--corner) var(--corner); }
+
+:root[data-opt-frame="corners"] .selection-box:not(.at-top) .resize-handle:is(.nw, .n, .ne) { top: calc(var(--corner) * -1); }
+:root[data-opt-frame="corners"] .selection-box:not(.at-right) .resize-handle:is(.ne, .e, .se) { right: calc(var(--corner) * -1); }
+:root[data-opt-frame="corners"] .selection-box:not(.at-bottom) .resize-handle:is(.se, .s, .sw) { bottom: calc(var(--corner) * -1); }
+:root[data-opt-frame="corners"] .selection-box:not(.at-left) .resize-handle:is(.sw, .w, .nw) { left: calc(var(--corner) * -1); }
+:root[data-opt-frame="corners"] .selection-box.at-top .resize-handle:is(.nw, .n, .ne) { top: 2px; }
+:root[data-opt-frame="corners"] .selection-box.at-right .resize-handle:is(.ne, .e, .se) { right: 2px; }
+:root[data-opt-frame="corners"] .selection-box.at-bottom .resize-handle:is(.se, .s, .sw) { bottom: 2px; }
+:root[data-opt-frame="corners"] .selection-box.at-left .resize-handle:is(.sw, .w, .nw) { left: 2px; }
+
+:root[data-opt-frame="corners"] .resize-handle:is(.n, .s) { height: var(--corner); left: calc(50% - 11px); background: var(--capture-line); }
+:root[data-opt-frame="corners"] .resize-handle:is(.e, .w) { width: var(--corner); top: calc(50% - 11px); background: var(--capture-line); }
+
+/* Kalınlık (köşeli çerçevede yalnız köşeler kalınlaşır). */
+:root[data-opt-line="1"]:not([data-opt-frame="corners"]) { --capture-line-width: 1px; }
+:root[data-opt-line="3"]:not([data-opt-frame="corners"]) { --capture-line-width: 3px; }
+
+/* ── Büyüteç ───────────────────────────────────────────────────────────────── */
+
+/* Yuvarlak mercek, altında bilgi. */
+:root[data-opt-loupe="round"] .loupe {
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+    background: none;
+    box-shadow: none;
+}
+
+:root[data-opt-loupe="round"] .loupe canvas {
+    width: 104px;
+    height: 104px;
+    margin: 0 auto;
+    object-fit: cover;
+    border: 3px solid var(--overlay-surface-solid);
+    border-radius: 50%;
+    background: var(--overlay-surface);
+    box-shadow: 0 0 0 1px var(--overlay-border), var(--overlay-shadow);
+}
+
+:root[data-opt-loupe="round"] .loupe-info {
+    margin-top: 8px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    background: var(--overlay-surface);
+    box-shadow: var(--overlay-shadow);
+}
+
+/* Ekranın sol alt köşesinde sabit, yatay kart. */
+:root[data-opt-loupe="corner"] .loupe {
+    top: auto !important;
+    bottom: 20px;
+    left: 20px !important;
+    width: 284px;
+    height: 106px;
+}
+
+:root[data-opt-loupe="corner"] .loupe canvas { float: left; }
+
+:root[data-opt-loupe="corner"] .loupe-info {
+    height: 104px;
+    box-sizing: border-box;
+    justify-content: center;
+    margin-left: 136px;
+    border-top: none;
+    border-left: 1px solid var(--overlay-border);
+}
+
+/* ── Araç çubuğu ───────────────────────────────────────────────────────────── */
+
+/* Renkler hep açık, çubuğun içinde. */
+:root[data-opt-bar="open"] #color-toggle { display: none; }
+
+:root[data-opt-bar="open"] #color-group {
+    position: static;
+    padding: 0;
+    border: none;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+}
+
+/* İki çubuk: çizim araçları seçimin sağında dikey, kopyala/kaydet altta. */
+:root[data-opt-bar="split"] .toolbar > :is(.tool-group, .ink-group) + .divider { display: none; }
+
+:root[data-opt-bar="split"] .tool-group,
+:root[data-opt-bar="split"] .ink-group {
+    position: absolute;
+    left: calc(100% + 14px);
+    bottom: calc(100% + 10px);
+    flex-direction: column;
+}
+
+:root[data-opt-bar="split"] .tool-group {
+    /* Alttaki boşluk, üstüne binen renk, kalınlık, geri ve ileri al düğmelerinin yeri. */
+    padding: 4px 4px 151px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    background: var(--overlay-surface);
+    box-shadow: var(--overlay-shadow);
+}
+
+:root[data-opt-bar="split"] .ink-group {
+    margin: 0 0 5px 5px;
+    padding-top: 7px;
+    border-top: 1px solid var(--overlay-border);
+}
+
+:root[data-opt-bar="split"] .bar-btn.drop { width: var(--tool-size); }
+:root[data-opt-bar="split"] .bar-btn.drop::after { display: none; }
+
+:root[data-opt-bar="split"] .drop-panel,
+:root[data-opt-bar="split"] .drop-panel.up {
+    top: 50%;
+    right: calc(100% + 14px);
+    bottom: auto;
+    left: auto;
+    transform: translate(4px, -50%);
+}
+
+:root[data-opt-bar="split"] .drop-panel.open { transform: translate(0, -50%); }

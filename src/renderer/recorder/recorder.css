@@ -1,0 +1,208 @@
+/* Screen-recorder overlay. The hint, the bar, the frame and the buttons are shared with the
+ * other capture overlays: ../shared/capture.css and ../shared/tools.css. Here: where the
+ * bar stands, its fields, and how all of it looks while recording. */
+
+body {
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='13' height='12' rx='2.5'/%3E%3Cpath d='m15 11 6-3.5v9L15 13'/%3E%3C/svg%3E");
+}
+
+.hidden {
+    display: none !important;
+}
+
+canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    cursor: default;
+}
+
+body:not(.is-recording) canvas {
+    cursor: url('../shared/cursor.svg') 15 15, crosshair;
+}
+
+body.is-recording canvas {
+    pointer-events: none !important;
+}
+
+body:not(.is-recording) #overlay:active {
+    cursor: url('../shared/cursor.svg') 15 15, crosshair;
+}
+
+#overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--capture-dim-idle);
+}
+
+/* The dim is the box's own shadow here: there is no overlay canvas to cut a hole in. */
+.selection-box {
+    z-index: 100;
+    box-shadow: 0 0 0 9999px var(--capture-dim);
+}
+
+/* ── Toolbar ───────────────────────────────────────────────────────────────── */
+
+.toolbar {
+    position: fixed;
+    /* Clear of the taskbar. */
+    bottom: 64px;
+    /* Centred with auto margins, not translateX(-50%). The quality list anchors itself
+       to its own button, and a transformed ancestor shifts where that anchor resolves —
+       the list opened half a bar's width clear of the control it belongs to. The
+       mouse-ignore region reads getBoundingClientRect, which is identical either way. */
+    left: 0;
+    right: 0;
+    width: max-content;
+    margin-inline: auto;
+    transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+/* Out of the way while the area is being drawn; it may well be drawn under the bar. */
+body.selecting .toolbar {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.toolbar-label {
+    margin-left: var(--sp-4);
+    color: var(--overlay-text-dim);
+}
+
+/* The open list lives in shared/select.css — the same panel every window uses. This is
+   the closed chip that sits in the capture bar. */
+.toolbar-select {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    box-sizing: border-box;
+    height: 28px;
+    margin: 0 var(--sp-1) 0 var(--sp-3);
+    padding: 0 var(--sp-3) 0 var(--sp-4);
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-md);
+    background: var(--overlay-hover);
+    color: var(--overlay-text);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    white-space: nowrap;
+    outline: none;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.toolbar-select:hover {
+    background: var(--overlay-active);
+}
+
+.toolbar-select::picker-icon {
+    color: var(--overlay-text-dim);
+}
+
+/* "Off" indicator: a diagonal slash across the icon while the source is disabled (default),
+   removed the moment it is enabled (.active) — so muted vs. recording reads at a glance. */
+.audio-toggle.active .mute-slash {
+    display: none;
+}
+
+/* ── While recording ───────────────────────────────────────────────────────── */
+
+/* Whatever ::before adds is not in the way of the timer's text, which recorder.js rewrites
+   every second. */
+.timer {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: 0 var(--sp-5) 0 10px;
+    color: var(--overlay-text);
+    font-size: var(--fs-lg);
+    font-weight: var(--fw-semibold);
+    font-variant-numeric: tabular-nums;
+}
+
+.timer::before {
+    content: '';
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--capture-recording);
+    animation: rec-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .timer::before { animation: none !important; }
+}
+
+/* Mic was requested but is not in the recording (no permission, or it failed to open).
+   The recording carries on without it, so this is a warning beside the timer, not an
+   error — and it lives in the toolbar because the toolbar is excluded from the capture,
+   where a toast would have ended up in the video. */
+.rec-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--tool-size);
+    height: var(--tool-size);
+    margin-left: calc(var(--sp-3) * -1);
+    color: var(--overlay-warning);
+}
+
+.rec-badge svg {
+    width: var(--tool-icon);
+    height: var(--tool-icon);
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+body.is-recording * {
+    cursor: default !important;
+}
+
+body.is-recording .bar-btn {
+    cursor: pointer !important;
+}
+
+body.is-recording .divider.setup,
+body.is-recording .dimensions-label {
+    display: none;
+}
+
+body.is-recording #selection-box {
+    /* Gölgeyi kaldır ki ekran kasmasın */
+    box-shadow: none !important;
+}
+
+/* The same frame in the recording colour. Steady: it sits at the edge of what the user is
+   working on for the whole recording, and the dot next to the timer already moves. */
+.selection-box.recording-border {
+    --capture-line: var(--capture-recording);
+}
+
+/* "Video hazırlanıyor…" */
+.instruction.busy::before {
+    box-sizing: border-box;
+    border: 2px solid var(--accent-text);
+    border-top-color: transparent;
+    border-radius: 50%;
+    background: none;
+    -webkit-mask: none;
+    mask: none;
+    animation: bar-btn-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .instruction.busy::before { animation: none !important; opacity: 0.6; }
+}

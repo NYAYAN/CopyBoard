@@ -1,0 +1,31 @@
+# GEÇİCİ: pencere taşıma deneyi yalnız başına (AppKit + WebKit, uygulama yok).
+name: Geçici Mac taşıma
+on:
+  push:
+    branches: ['gecici/mac-tasima']
+permissions:
+  contents: read
+jobs:
+  tasima:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          W="$RUNNER_TEMP/is"; mkdir -p "$W"
+          swiftc -O deney/tasima.swift -o "$W/tasima" || { echo "[  0.0] ✗ derlenmedi"; exit 1; }
+          DB="/Library/Application Support/com.apple.TCC/TCC.db"
+          for s in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent; do
+            for c in "$W/tasima|1" "/bin/bash|1" "/opt/hca/hosted-compute-agent|1"; do
+              sudo sqlite3 "$DB" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags) VALUES('$s','${c%|*}',${c#*|},2,4,1,'UNUSED',0);" || exit 1
+            done
+          done
+          sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null; sleep 2
+          "$W/tasima" 2>&1 | grep '^\['

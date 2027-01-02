@@ -1,0 +1,71 @@
+# GEÇİCİ: düzeltilmiş paketin görüntüleyicisi, GitHub'ın Mac'lerinde gerçek fare ve tuşla.
+name: Geçici Mac görüntüleyici
+on:
+  push:
+    branches: ['gecici/mac-goruntuleyici']
+permissions:
+  contents: write # yalnız ekran resimlerini geçici bir dala koymak için
+  actions: read
+jobs:
+  dene:
+    name: ${{ matrix.ad }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # hareket: "kapat" → makinenin açık duran "Hareketi azalt" ayarı kapatılır (kullanıcıdaki olası hâl).
+        include:
+          - { ad: macos-15, os: macos-15, retina: 0, hareket: ac, bir: tasima, deneyler: 'serit30 kaydirma', isler: 'serit:isaretli:150 tasi:isaretli:260 guncel:eskitilen:200' }
+          - { ad: macos-26, os: macos-26, retina: 0, hareket: ac, bir: tasima, deneyler: 'serit30', isler: 'tasi:isaretli:260 guncel:eskitilen:200' }
+          - { ad: macos-26-retina-tam, os: macos-26, retina: 1, hareket: ac, bir: '', deneyler: 'canta kaydirma', isler: 'canta:isaretli:150 tam:isaretli:560' }
+          - { ad: macos-15-tam, os: macos-15, retina: 0, hareket: kapat, bir: '', deneyler: '', isler: 'tam:isaretli:560' }
+          - { ad: macos-26-tam, os: macos-26, retina: 0, hareket: kapat, bir: '', deneyler: '', isler: 'tam:isaretli:560 sira:isaretli:420' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Paketler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # isler: "aşama:sürüm:azami saniye" …; "isaretli" kosu.txt'teki koşunun paketi, "eskitilen" aynısı ama kendini 3.4.9 sanıyor.
+          for v in $(echo "${{ matrix.isler }}" | tr ' ' '\n' | cut -d: -f2 | sed 's/eskitilen/isaretli/' | sort -u); do
+            if [ "$v" = isaretli ]; then gh run download "$(cat deney/kosu.txt)" -R "$GITHUB_REPOSITORY" -n paket-mac -D "$RUNNER_TEMP/paket" &
+            else gh release download "tauri-v$v" -R "$GITHUB_REPOSITORY" -p "CopyBoard_${v}_aarch64.app.tar.gz" -D "$RUNNER_TEMP/paket" & fi
+          done; wait; ls -l "$RUNNER_TEMP/paket"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: tauri-v3.5.0
+          path: kaynak
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gecici/iki-paket
+          path: yeni
+          persist-credentials: false
+      - name: Dene
+        env:
+          RETINA: ${{ matrix.retina }}
+          BIR_KEZ: ${{ matrix.bir }}
+          DENEYLER: ${{ matrix.deneyler }}
+          HAREKET: ${{ matrix.hareket }}
+        run: bash deney/deney.sh ${{ matrix.isler }}
+      - name: Resimleri bakılacak yere koy
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAL: gecici/mac-resim-${{ matrix.ad }}
+        run: |
+          kim=$(git log -1 --format=%an); posta=$(git log -1 --format=%ae); hedef="$RUNNER_TEMP/dal"; mkdir -p "$hedef"
+          cd "$RUNNER_TEMP/sonuc" && for f in */sayfa-*.png */kaydedilen.png */kopyalanan.png; do [ -f "$f" ] && cp "$f" "$hedef/$(echo "$f" | tr '/' '_')"; done
+          cd "$hedef" && ls -l && git init -q && git add -A && git -c user.name="$kim" -c user.email="$posta" commit -qm "gecici: Mac denemesinin ekran resimleri"
+          git push -q --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/$DAL" && echo "[  0.0] resimler: $DAL $(git rev-parse HEAD)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: goruntuleyici-${{ matrix.ad }}
+          path: ${{ runner.temp }}/sonuc
+          retention-days: 3
+          if-no-files-found: ignore
+          overwrite: true

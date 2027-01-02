@@ -1,0 +1,44 @@
+# GEÇİCİ: düzeltilmiş Windows paketi, yayımlanan 3.5.0 ile yan yana; ayrıca run.ps1'in bütün sırası. Yayımlanmaz.
+name: Geçici Windows ana pencere
+on:
+  push:
+    branches: ['gecici/windows-ana']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dene:
+    name: ${{ matrix.ad }} · animasyon ${{ matrix.animasyon }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ad: [yeni, 3.5.0]
+        animasyon: [açık]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Paket
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AD: ${{ matrix.ad }}
+        run: |
+          if [ "$AD" = yeni ]; then gh run download "$(cat teshis/kosu.txt)" -R "$GITHUB_REPOSITORY" -n paket-windows -D paket
+          else gh release download "tauri-v$AD" -R "$GITHUB_REPOSITORY" -p '*-setup.exe' -D paket; fi
+          mkdir -p "$RUNNER_TEMP/is" && node test/e2e/scroll-page.mjs make "$RUNNER_TEMP/is/page.png"
+      - name: Dene
+        shell: pwsh
+        run: ./teshis/ana.ps1 "${{ matrix.ad }}" "${{ matrix.animasyon }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ana-${{ matrix.ad }}-${{ matrix.animasyon == 'açık' && 'acik' || 'kapali' }}
+          path: ${{ runner.temp }}/sonuc
+          if-no-files-found: ignore
+          retention-days: 3

@@ -1,0 +1,331 @@
+/* Screenshot overlay: pick an area, draw on it, copy or save it. The same page is the
+ * eyedropper in colour-pick mode. The hint, the bar, the frame and the buttons are shared
+ * with the other capture overlays: ../shared/capture.css and ../shared/tools.css. */
+
+body {
+    width: 100vw;
+    height: 100vh;
+    /* Initially hide cursor to prevent it from being baked into the screen capture */
+    cursor: none;
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2v14a2 2 0 0 0 2 2h14'/%3E%3Cpath d='M18 22V8a2 2 0 0 0-2-2H2'/%3E%3C/svg%3E");
+}
+
+body.ready {
+    cursor: url('../shared/cursor.svg') 15 15, crosshair;
+}
+
+.hidden {
+    display: none;
+}
+
+/* Colour-pick mode is a pure eyedropper: no selection box, no toolbar, no text input —
+   the loupe is the whole UI and a single click copies the hex under the crosshair. */
+body.color-mode #selection-box,
+body.color-mode .toolbar,
+body.color-mode #text-input-container,
+body.color-mode .instruction:not(.color-hint),
+body:not(.color-mode) .color-hint {
+    display: none !important;
+}
+
+.color-hint {
+    --hint-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 6l4 4'/%3E%3Cpath d='M12.5 7.5 4.6 15.4a2 2 0 0 0-.6 1.4V20h3.2a2 2 0 0 0 1.4-.6l7.9-7.9'/%3E%3Cpath d='M15.5 4.5a2.8 2.8 0 0 1 4 4L17 11l-4-4 2.5-2.5z'/%3E%3C/svg%3E");
+}
+
+#screen-canvas,
+#overlay-canvas,
+#draw-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+
+#screen-canvas {
+    z-index: 1;
+}
+
+#overlay-canvas {
+    z-index: 2;
+    pointer-events: none;
+}
+
+#draw-canvas {
+    z-index: 3;
+    pointer-events: none;
+}
+
+/* When drawing is active, canvas needs events */
+body.drawing #draw-canvas {
+    pointer-events: auto;
+    cursor: url('../shared/cursor.svg') 15 15, crosshair;
+}
+
+body.drawing #selection-box {
+    pointer-events: none;
+}
+
+/* ── Toolbar ───────────────────────────────────────────────────────────────── */
+
+.toolbar {
+    position: absolute;
+    /* display:none, not flex — snipper.js flips it on once there is a selection. */
+    display: none;
+    -webkit-app-region: no-drag;
+}
+
+.tool-group,
+.ink-group,
+.action-group {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+}
+
+/* ── Text tool ─────────────────────────────────────────────────────────────── */
+
+/* Nothing behind the text: what is typed looks exactly as it will in the picture, colour,
+   size and place (see commitText). A tinted box made red text on it unreadable. */
+.text-input-container {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    border-radius: var(--r-xs);
+    outline: 1px solid var(--capture-line);
+    box-shadow: 0 0 0 2px var(--capture-halo), 0 0 0 3px rgba(0, 0, 0, 0.25);
+    z-index: 100;
+    padding: 0;
+}
+
+.text-drag-handle {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: -2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 20px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-sm);
+    background: var(--overlay-surface);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    color: var(--overlay-text-dim);
+    cursor: move;
+}
+
+.text-drag-handle:hover {
+    color: var(--overlay-text);
+}
+
+.text-drag-handle svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+    /* The handle itself is what the drag starts on (snipper.js compares e.target). */
+    pointer-events: none;
+}
+
+.text-input-field {
+    /* Metin aracının yazı alanı body'nin seçim yasağından MUAF — yoksa kullanıcı
+       yazdığını seçemez, düzeltemez. */
+    user-select: text;
+    -webkit-user-select: text;
+    background: transparent;
+    border: none;
+    /* commitText draws with the same: this padding, Arial, and the size styleTextBox sets. */
+    padding: 3px 10px;
+    font-family: Arial, sans-serif;
+    outline: none;
+    min-width: 200px;
+    max-width: 800px;
+    resize: none;
+    overflow: hidden;
+    display: block;
+    white-space: pre;
+    /* Prevents auto-wrapping */
+}
+
+.text-input-field::placeholder {
+    /* The ink itself, so it shows on whatever the ink shows on. */
+    color: currentColor;
+    opacity: 0.6;
+}
+
+/* Tamam / İptal ikonları metin kutusunun DIŞINDA — hemen altına, sağa hizalı.
+   Kutunun içinde yer kaplamıyorlar (tutamaç gibi kutu dışında konumlu). */
+.text-input-actions {
+    position: absolute;
+    top: 100%;
+    right: -2px;
+    margin-top: 6px;
+    display: flex;
+    gap: var(--sp-2);
+}
+
+.text-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-sm);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+}
+
+.text-btn svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+    stroke-width: 2.4;
+}
+
+.text-btn-ok {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: var(--text-on-accent);
+}
+
+.text-btn-ok:hover,
+.text-btn-ok:active {
+    background: var(--accent-solid-hover);
+}
+
+/* Kutu dışında durduğu için şeffaf değil, kendi yüzey rengiyle görünür. */
+.text-btn-cancel {
+    background: var(--overlay-surface);
+    color: var(--overlay-text);
+}
+
+/* ✕ bir kapatma/vazgeçme eylemi — uygulamanın kapatma düğmesi (#btn-close) gibi
+   hover'da danger rengine dönüyor (griye değil). */
+.text-btn-cancel:hover {
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
+    color: #fff;
+}
+
+.text-btn-cancel:active {
+    background: var(--danger-solid-hover);
+    border-color: var(--danger-solid-hover);
+    color: #fff;
+}
+
+/* ── Loupe ─────────────────────────────────────────────────────────────────── */
+
+/* Pixels, colour, place. Shown and moved by snipper.js; the size of the magnified area is
+   repeated there (LOUPE_W, LOUPE_H). */
+.loupe {
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: none;
+    box-sizing: border-box;
+    width: 138px;
+    border: 1px solid var(--overlay-border);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    background: var(--overlay-surface);
+    box-shadow: var(--overlay-shadow);
+    color: var(--overlay-text);
+    font-size: var(--fs-xs);
+    line-height: 1.3;
+    white-space: nowrap;
+    z-index: 10000;
+    pointer-events: none;
+}
+
+.loupe canvas {
+    display: block;
+    width: 136px;
+    height: 104px;
+}
+
+.loupe-info {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 10px 10px;
+    border-top: 1px solid var(--overlay-border);
+}
+
+.loupe-color {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+
+.loupe-swatch {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: var(--r-xs);
+    box-shadow: inset 0 0 0 1px var(--overlay-ring);
+}
+
+.loupe-pos {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+
+/* Each mode leads with what it is used for: where the pointer is, or which colour. */
+body:not(.color-mode) .loupe-pos {
+    order: -1;
+    font-weight: var(--fw-semibold);
+}
+
+body:not(.color-mode) .loupe-color {
+    color: var(--overlay-text-dim);
+}
+
+body.color-mode .loupe-color {
+    font-size: 14px;
+    font-weight: var(--fw-semibold);
+}
+
+body.color-mode .loupe-swatch {
+    width: 18px;
+    height: 18px;
+}
+
+body.color-mode .loupe-pos {
+    color: var(--overlay-text-dim);
+}
+
+.loupe-hint {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-height: 18px;
+    margin-top: 1px;
+    color: var(--overlay-text-dim);
+}
+
+body.color-mode .loupe-hint-key,
+body:not(.color-mode) .loupe-hint-click,
+.loupe:not(.copied) .loupe-copied,
+.loupe.copied .loupe-hint:not(.loupe-copied) {
+    display: none;
+}
+
+.loupe-copied {
+    color: var(--overlay-success);
+    font-weight: var(--fw-semibold);
+}
+
+.loupe-copied svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}

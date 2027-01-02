@@ -1,0 +1,135 @@
+[package]
+name = "copyboard"
+version = "3.5.0"
+description = "Gelişmiş Pano Yöneticisi, Ekran Görüntüsü Aracı ve OCR Uygulaması"
+authors = ["Nurullah YAYAN"]
+license = "ISC"
+edition = "2021"
+# Tauri 2.12 ve onunla yayımlanan eklenti sürümleri en az Rust 1.90 istiyor.
+rust-version = "1.90"
+
+[lib]
+name = "copyboard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = ["macos-private-api", "tray-icon", "image-png", "protocol-asset"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-log = "2"
+# En az 2.13.2: daha eskileri macOS'ta önce kurulu .app'i geçici dizine taşıyıp sonra
+# yenisini koyuyordu; ikinci adım başarısız olursa geçici dizinle birlikte kurulu
+# uygulama da SİLİNİYORDU. 2.13.2 paketleri tek adımda (`renamex_np` RENAME_SWAP)
+# değiştiriyor, olmazsa eskisini geri koyuyor.
+tauri-plugin-updater = "2.13.2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4"] }
+sha1 = "0.10"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+xcap = "0.9"
+log = "0.4"
+# OCR. Tesseract + Leptonica'yı KAYNAKTAN derler → **cmake ön koşuldur**
+# (GitHub Actions imajlarında hazır gelir). eng+tur verisi binary'ye gömülür,
+# yani 9,9 MB'lık .traineddata dosyaları paketten çıkar.
+tesseract-rs = { version = "0.4", features = ["build-tesseract", "embed-tessdata"] }
+# Windows'ta YOK: panoyu penceresiz açıyor ve uzun resimleri yazarken elinden alınıyordu
+# (`platform/windows/clipboard.rs`).
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+arboard = { version = "3", features = ["image-data"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+# Video kaydı ve kaydırmalı yakalama kare akışı. macOS 12.3+ (Spike-4/S4-d kararı).
+screencapturekit = { version = "8", features = ["macos_15_0"] }
+window-vibrancy = "0.8"
+objc2 = "0.6"
+# `NSEvent`: overlay odak izleyicisi sol düğmenin basılı olup olmadığını soruyor.
+# `NSSavePanel`: hata ayıklama probu panelin dosya adı alanını okuyor (yalnız debug yolu).
+# `NSPasteboard` + `NSBitmapImageRep`: görsel panoya PNG/TIFF verisi olarak yazılıyor
+# (`platform/macos/pasteboard.rs::write_png`) — arboard'ın NSImage yolu sızdırıyordu.
+objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSSavePanel", "NSPasteboard", "NSImageRep", "NSBitmapImageRep"] }
+objc2-foundation = "0.3"
+block2 = "0.6"
+# AVAssetWriter yolu (capture/writer.rs) ve CoreGraphics/CoreVideo sarmalayıcıları.
+# BURADA olmalılar: genel `[dependencies]` altındayken `objc2`yi Windows hedefine de
+# çekiyorlardı ve `objc2` Apple dışı platformda derlemeyi reddediyor — Windows
+# derlemesi kırıktı ve kimse fark etmemişti, çünkü kimse Windows'a derlemiyordu.
+objc2-av-foundation = { version = "0.3.2", features = ["AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "AVError", "objc2-core-media", "AVAudioSettings", "AVAssetTrack"] }
+objc2-core-media = { version = "0.3.2", features = ["CMSampleBuffer", "CMTime"] }
+objc2-core-video = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-foundation = "0.3.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    # Uyku/ekran kapanması bildirimleri (platform/windows/power.rs)
+    "Win32_System_Power",
+    "Win32_System_SystemServices",
+    # OS açık/koyu tema tercihi (platform/windows/theme.rs)
+    "Win32_System_Registry",
+    # Monitör → HMONITOR (capture/recorder_win.rs, scroll_stream_win.rs)
+    "Win32_Graphics_Gdi",
+    # Pencere animasyonunu kapatmak ve birleştirmeyi beklemek (platform/windows/mod.rs)
+    "Win32_Graphics_Dwm",
+    # Video+ses mp4 yazımı: Media Foundation Sink Writer (capture/mf_writer.rs)
+    "Win32_Media_MediaFoundation",
+    # Mikrofon ve sistem sesi (loopback): WASAPI (capture/wasapi.rs)
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Com",
+    "Win32_System_Performance",
+    # Odaksız gösterim: kanca yalnız ana thread'e takılıyor (platform/windows/mod.rs)
+    "Win32_System_Threading",
+    # Görev çubuğu düğmesi ve uygulama kimliği (platform/windows/taskbar.rs)
+    "Win32_System_LibraryLoader",
+    # Pano belleği (platform/windows/clipboard.rs)
+    "Win32_System_Memory",
+    "Win32_UI_Shell",
+    # Ön plan değişimi bildirimi (platform/windows/foreground.rs)
+    "Win32_UI_Accessibility",
+    # Ekranın ve pencerenin ölçeği (platform/windows/screens.rs, mod.rs)
+    "Win32_UI_HiDpi",
+    # IMMDevice::Activate, PROPVARIANT parametresi yüzünden şu iki özelliğe kapılı;
+    # kapalıyken metot hiç derlenmiyor ("no method named Activate")
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Tauri'nin kullandığı WebView2 bağlaması: ortam paylaşımı (windows/mod.rs) ve çöken
+# sayfanın bildirimi (windows/capture_pool.rs). Sürümü tauri'ninkiyle aynı olmalı.
+webview2-com = "0.39"
+# Video kaydı ve kaydırmalı yakalama kare akışı: Windows.Graphics.Capture (kare) +
+# Media Foundation (H.264/MP4 kodlama). macOS'taki ScreenCaptureKit'in karşılığı.
+# Windows 10 1903+ ister; crate kendi `windows` 0.61'ini getiriyor (bizimki 0.62,
+# iki sürüm yan yana derleniyor).
+windows-capture = "1.5"
+
+# Debug'da bağımlılıkları optimize et: Spike-3'te `image` crate'inin debug build'i
+# release'ten 85 KAT yavaş çıktı (PNG encode 2890ms → 34ms). Kendi kodumuz
+# optimize edilmeden kalır ki derleme hızlı olsun ve backtrace okunabilsin.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+# Menü accelerator dizgelerini tepsi menüsünün GERÇEK ayrıştırıcısına karşı doğrulamak
+# için — elle kopyalanmış bir tuş listesi muda sürüm atlayınca sessizce eskir. Sürümü
+# Tauri'ninkiyle AYNI olmalı (`cargo tree -i muda`), yoksa test başka bir ayrıştırıcıyı
+# sınar.
+muda = "0.20"

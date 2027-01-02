@@ -1698,6 +1698,10 @@ window.api.onViewerList((list) => {
         item.className = 'strip-item';
         item.dataset.id = s.id;
         const thumb = document.createElement('img');
+        thumb.addEventListener('load', () => {
+            item.style.setProperty('--ratio', thumb.naturalWidth / thumb.naturalHeight);
+            markActiveThumb(); // the row has just grown: bring the one on screen back into view
+        });
         thumb.src = s.thumb;
         thumb.alt = t('küçük resim');
         const badge = document.createElement('button');

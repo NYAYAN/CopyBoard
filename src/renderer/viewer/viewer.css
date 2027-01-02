@@ -62,7 +62,8 @@ body {
     padding: var(--inset-top, 0px) var(--inset-right, 0px) var(--inset-bottom, 0px) var(--inset-left, 0px);
 }
 
-/* Title row doubles as the drag region for the frameless window. */
+/* Title row doubles as the drag region for the frameless window. WebKit does not know
+   app-region: for the Mac the same is said in the HTML, with data-tauri-drag-region. */
 .toolbar {
     grid-area: title;
     display: flex;
@@ -998,6 +999,10 @@ body:hover .nav-btn:not(:disabled),
     position: relative;
     flex: 0 0 auto;
     height: 46px;
+    /* As wide as the picture with its 2px border. Said out loud because WebKit on macOS 15
+       leaves the box as narrow as it was before the picture came, and the next one lies on
+       top of it. --ratio comes with the picture (viewer.js). */
+    width: calc((46px - 4px) * var(--ratio) + 4px);
     cursor: pointer;
 }
 

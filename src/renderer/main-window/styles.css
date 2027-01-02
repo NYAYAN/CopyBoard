@@ -69,7 +69,8 @@ body {
 }
 
 /* ── Title bar ─────────────────────────────────────────────────────────────────
-   The whole bar drags the window; every control inside it opts out. */
+   The whole bar drags the window; every control inside it opts out. WebKit does not know
+   app-region: for the Mac the same is said in the HTML, with data-tauri-drag-region. */
 .titlebar {
     flex: 0 0 auto;
     display: flex;

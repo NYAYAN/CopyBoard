@@ -338,7 +338,9 @@
 }
 
 /* Motion is decoration here — every animation in the app has an instant end state that
-   is equally usable, so honouring the OS preference costs nothing. */
+   is equally usable, so honouring the OS preference costs nothing. Transitions are off, not
+   short: even the shortest one begins at the OLD value, and whatever is measured right after
+   the change is that value (the viewer's zoom slid away from the pointer). */
 @media (prefers-reduced-motion: reduce) {
 
     *,
@@ -346,7 +348,7 @@
     *::after {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
+        transition-duration: 0s !important;
         scroll-behavior: auto !important;
     }
 }

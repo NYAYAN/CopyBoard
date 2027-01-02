@@ -30,10 +30,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{sel, ClassType};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSPanel, NSRunningApplication, NSWindow,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationOptions, NSEvent, NSEventModifierFlags, NSEventType,
+    NSPanel, NSRunningApplication, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_foundation::MainThreadMarker;
+use objc2_foundation::{MainThreadMarker, NSProcessInfo};
 
 /// Kapanışı ana thread'de çalıştırır ve sonucunu geri getirir.
 fn on_main<F, T>(window: &tauri::WebviewWindow, f: F) -> Result<T, String>
@@ -109,7 +109,31 @@ pub fn focus_state(window: &tauri::WebviewWindow) -> Result<(bool, bool), String
 /// (`capture::follow_cursor_focus`) kendi thread'inden soruyor. Sürükleme
 /// sürerken key pencereyi değiştirmek sürüklenen pencereye blur gönderir.
 pub fn left_mouse_down() -> bool {
-    objc2_app_kit::NSEvent::pressedMouseButtons() & 1 == 1
+    NSEvent::pressedMouseButtons() & 1 == 1
+}
+
+/// Basılı farenin altındaki pencereyi fareyle birlikte taşır; düğme bırakılınca biter.
+///
+/// Tauri'nin hazır yolu (`start_dragging`) AppKit'e O ANKİ olayı veriyor. İstek sayfadan
+/// geldiği için o olay çoğu zaman basış değil, olay döngüsünü uyandıran ve yeri (0, 0) olan
+/// bir olay: ana pencerenin köşesi imlecin altına sıçrıyordu. Basışı burada biz kuruyoruz.
+pub fn drag_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    with_ns_window(window, |ns| {
+        let press = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::LeftMouseDown,
+            ns.mouseLocationOutsideOfEventStream(),
+            NSEventModifierFlags::empty(),
+            NSProcessInfo::processInfo().systemUptime(),
+            ns.windowNumber(),
+            None,
+            0,
+            1,
+            1.0,
+        );
+        if let Some(press) = press {
+            ns.performWindowDragWithEvent(&press);
+        }
+    })
 }
 
 /// Hata ayıklama: hangi NSWindow key ve uygulamanın YERLİ panelleri (NSSavePanel

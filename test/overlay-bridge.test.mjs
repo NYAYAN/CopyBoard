@@ -40,7 +40,7 @@ function openPage({ platform = 'win32', label = 'capture-0', guard, storage = ne
         },
         addEventListener(type, handler) { handlers[type] = handler; },
         getSelection: () => selection,
-        document: { documentElement: { style } },
+        document: { documentElement: { style }, addEventListener(type, handler) { handlers[type] = handler; } },
         location: { pathname: '/snipper/snipper.html', search: '?n=1', reload: () => { reloads++; } },
         sessionStorage: {
             getItem: (key) => storage.get(key) ?? null,
@@ -180,4 +180,29 @@ test('a right click brings up the browser\'s own menu only where there is text t
     assert.equal(rightClick(openPage()), false);
     assert.equal(rightClick(openPage(), { writing: true }), true);
     assert.equal(rightClick(openPage({ selection: 'copied from here' })), true);
+});
+
+// WebKit has no `-webkit-app-region: drag`, and Tauri's own listener makes the window jump.
+test('a press on a marked bar moves the window on a Mac, and only that', () => {
+    const moves = (mark, { platform = 'darwin', button = 0, detail = 1 } = {}) => {
+        const page = openPage({ platform });
+        let taken = false;
+        page.handlers.mousedown?.({
+            button,
+            detail,
+            target: { closest: () => (mark === null ? null : { dataset: { tauriDragRegion: mark } }) },
+            preventDefault() {},
+            stopImmediatePropagation: () => { taken = true; },
+        });
+        assert.equal(taken, page.calls.includes('drag_window'), 'Tauri hears of a press exactly when we leave it');
+        return taken;
+    };
+    assert.equal(moves('deep'), true);
+    assert.equal(moves(''), true);
+    assert.equal(moves(undefined), false, 'a button');
+    assert.equal(moves('false'), false, 'the space between the buttons');
+    assert.equal(moves(null), false, 'the rest of the page');
+    assert.equal(moves('deep', { button: 2 }), false);
+    assert.equal(moves('deep', { detail: 2 }), true, 'let go and taken again at once');
+    assert.equal(moves('deep', { platform: 'win32' }), false, 'the browser does it there');
 });

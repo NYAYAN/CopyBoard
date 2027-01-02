@@ -113,6 +113,22 @@
         });
     }
 
+    // ── Pencereyi üst çubuğundan taşımak (macOS) ─────────────────────────────
+    // Tutulacak yerler HTML'de `data-tauri-drag-region` ile işaretli. Tauri'nin kendi
+    // dinleyicisi onları tanıyor ama pencereyi sıçratarak taşıyor (bkz. Rust'taki
+    // `drag_window`); basışı bu yüzden ondan önce biz alıyoruz. Windows'ta çubuğu
+    // tarayıcının kendisi taşıyor (`-webkit-app-region: drag`).
+    if (boot.platform === 'darwin') {
+        document.addEventListener('mousedown', (e) => {
+            const held = e.target.closest('button, [data-tauri-drag-region]');
+            const mark = held?.dataset.tauriDragRegion; // düğmede yok
+            if (mark === undefined || mark === 'false' || e.button !== 0) return;
+            e.preventDefault(); // odak yazı kutusunda kalsın
+            e.stopImmediatePropagation();
+            send('drag_window');
+        }, true);
+    }
+
     // Cevap bekleyen çağrılar. Hata hâlinde `fallback` dönüyor ki çağıran taraf
     // `undefined` üzerinde patlamasın (galeri boş dizi, ayarlar boş nesne bekliyor).
     function ask(cmd, args, fallback) {

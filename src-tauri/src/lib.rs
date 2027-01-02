@@ -122,6 +122,8 @@ pub fn run() {
             commands::core::set_clipboard_paused,
             commands::core::close_window,
             commands::core::close_current_window,
+            #[cfg(target_os = "macos")]
+            commands::core::drag_window,
             commands::core::minimize_window,
             commands::core::toast_finished,
             commands::core::toast_resize,

@@ -1,0 +1,82 @@
+# GEÇİCİ: çalışma klasörünün kaydedilmemiş hâlinden iki paket (Mac ve Windows). Yayımlanmaz, güncelleme imzası yok.
+name: Geçici iki paket
+on:
+  push:
+    branches: ['gecici/iki-paket']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: node scripts/fetch-tesseract.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: npx tauri build --no-bundle --target aarch64-apple-darwin
+      - name: Paketle
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+          COPYBOARD_ALLOW_UNSIGNED: '1' # projenin kendi çıkış yolu (scripts/check-signing-identity.sh)
+        run: |
+          npx tauri bundle --bundles app --target aarch64-apple-darwin
+          cd src-tauri/target/aarch64-apple-darwin/release/bundle/macos
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$RUNNER_TEMP/CopyBoard_isaretli_aarch64.app.tar.gz" CopyBoard.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paket-mac
+          path: ${{ runner.temp }}/CopyBoard_isaretli_aarch64.app.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+      # Aynı kod, kendini 3.4.9 sanıyor: yayındaki 3.5.0'ı güncelleme diye öneriyor (güncelleme pencereleri için).
+      - name: Eskitilen paket
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+          COPYBOARD_ALLOW_UNSIGNED: '1'
+        run: |
+          npx tauri build --no-bundle --target aarch64-apple-darwin --config '{"version":"3.4.9"}'
+          npx tauri bundle --bundles app --target aarch64-apple-darwin --config '{"version":"3.4.9"}'
+          cd src-tauri/target/aarch64-apple-darwin/release/bundle/macos
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$RUNNER_TEMP/CopyBoard_eskitilen_aarch64.app.tar.gz" CopyBoard.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paket-mac-eskitilen
+          path: ${{ runner.temp }}/CopyBoard_eskitilen_aarch64.app.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+        shell: bash
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: node scripts/fetch-tesseract.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: npx tauri build --no-bundle
+      - run: npx tauri bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paket-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 3
+          if-no-files-found: error

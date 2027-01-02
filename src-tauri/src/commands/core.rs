@@ -117,6 +117,16 @@ pub async fn close_current_window(app: tauri::AppHandle, window: tauri::WebviewW
     }
 }
 
+/// Pencerenin üst çubuğuna basıldı: fareyle birlikte taşınsın (bkz. `api-tauri.js`).
+/// Windows'ta bunu sayfanın `-webkit-app-region: drag` kuralı yapıyor.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn drag_window(window: tauri::WebviewWindow) {
+    if let Err(e) = crate::platform::macos::drag_window(&window) {
+        log::warn!("{} penceresi taşınamadı: {e}", window.label());
+    }
+}
+
 #[tauri::command]
 pub async fn toast_finished(app: tauri::AppHandle) {
     toast::finished(&app);

@@ -603,6 +603,8 @@ Hızlı Yapıştır penceresi, kullanıcının yazdığı alandan odağı **çal
 
 **Çözüm:** İlgili elemanlara `data-tauri-drag-region` niteliği eklenir; CSS kuralları silinir. `no-drag` alanları için niteliğin **olmaması** yeterlidir. Widget'ın sürüklenmesi zaten `widget-action:'drag'` IPC'si ile manuel yapılıyor — o değişmez.
 
+> **Güncelleme (2027-01-02):** CSS kuralları SİLİNMEDİ, Windows'ta çubuğu onlar taşıyor. Nitelik dört pencerede de var (düğmeli çubuklarda `deep`, görüntüleyicinin düğmelerinin arasında `false`), ama Mac'te taşımayı Tauri'nin kendi dinleyicisine bırakmıyoruz: AppKit'e o anki olayı verdiği için ana pencere imlecin altına sıçrıyordu. Basışı `shared/api-tauri.js` alıyor, pencereyi `platform/macos` içindeki `drag_window` taşıyor (CHECKLIST A59).
+
 ---
 
 ### 5.14 ⛔ Linux — WebKitGTK ve Wayland gerçeği
